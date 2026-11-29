@@ -14,14 +14,10 @@ Violet is an [MIT-licensed](LICENSE), open-source desktop client for [Letta](htt
 
 ## Downloads
 
-Choose the ZIP for your computer from the [latest release](https://github.com/4shub/violet/releases/latest).
+[Download Violet 0.1.1 Preview for Windows x64 (ZIP)](https://github.com/4shub/violet/releases/download/windows-preview-0.1.1/Violet-win32-x64-0.1.1.zip)
 
-| Platform            | ZIP name starts with   |
-| ------------------- | ---------------------- |
-| macOS Apple Silicon | `Violet-darwin-arm64-` |
-| macOS Intel         | `Violet-darwin-x64-`   |
-| Windows x64         | `Violet-win32-x64-`    |
+Extract the entire ZIP, then open `Violet.exe` from the extracted folder. The Windows preview is unsigned.
 
-On macOS, extract the ZIP and move `Violet.app` to Applications. On Windows, extract the entire ZIP and open `Violet.exe` from the extracted folder. The Windows build is unsigned.
+[All releases](https://github.com/4shub/violet/releases)
 
 [Contribute to Violet](Contributing.md)

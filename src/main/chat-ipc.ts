@@ -1,23 +1,65 @@
-import { ipcMain, type IpcMainInvokeEvent, type WebContents } from 'electron';
-import type { LettaConversation, LettaCodeSession, TranscriptRow } from '@letta-ai/letta-agent-sdk';
+import {
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  type IpcMainInvokeEvent,
+  type WebContents,
+} from 'electron';
+import type {
+  LettaAgentClient,
+  LettaConversation,
+  LettaCodeSession,
+  TranscriptRow,
+} from '@letta-ai/letta-agent-sdk';
 import type { AppServerClient } from '@letta-ai/letta-code/app-server-client';
+import {
+  isAskUserQuestions,
+  parseAskUserQuestionNotif,
+  parseAskUserQuestionReceipt,
+  prepareAskUserQuestionNotif,
+  type AskUserQuestionResponse,
+} from '@letta-ai/letta-code/ask-user-question';
 import { randomUUID } from 'node:crypto';
+import { realpath, stat } from 'node:fs/promises';
+import { isAbsolute } from 'node:path';
 import {
   channels,
+  cloudChannel,
+  cloudTurnChannel,
   messagePreview,
+  modelProviderId,
   type Agent,
   type ConnectedProvider,
   type Conversation,
   type Message,
+  type MessageTiming,
   type ModelCatalog,
   type ProviderOption,
   type SubscriptionWindow,
   type TurnResult,
   type TurnUpdate,
 } from '../shared/chat';
-import { loadAgentAvatar, prepareAgentAvatar } from './agent-avatars';
+import { loadAgentAvatar, loadMemoryAvatar, prepareAgentAvatar } from './agent-avatars';
 import type { LocalRuntime } from './local-runtime';
+import { getConversationDirectory, setConversationDirectory } from './conversation-directories';
 import { readChatInput, toLettaMessage } from './chat-input';
+import { getCloudAccount, getCloudCredential, updateCloudAccount } from './cloud-account';
+import {
+  createCloudClient,
+  getCloudAgentAvatar,
+  listCloudConversationPins,
+  listCloudFavorites,
+  setCloudAgentFavorite,
+  setCloudConversationPin,
+} from './cloud-runtime';
+import {
+  changeCloudSchedule,
+  deleteCloudSchedule,
+  listCloudSchedules,
+  saveCloudSchedule,
+} from './cloud-schedules';
+import { listCloudMemory, listCloudMemoryHistory, listMemory, listMemoryHistory } from './memory';
+import { listConversationPins, setConversationPin } from './conversation-pins';
 import { changeSchedule, deleteSchedule, listSchedules, saveSchedule } from './schedules';
 
 const chatGptProviderId = 'openai-codex-oauth';
@@ -47,16 +89,64 @@ function isUntitledConversation(conversation: LettaConversation) {
   return !title || title === 'New chat';
 }
 
-function transcript(rows: readonly TranscriptRow[]): Message[] {
-  return rows.flatMap((row) => {
-    if (row.kind !== 'user' && row.kind !== 'assistant') return [];
+function transcript(
+  rows: readonly TranscriptRow[],
+  timing: (row: TranscriptRow) => MessageTiming | undefined,
+): Message[] {
+  const responses = new Map<string, AskUserQuestionResponse>();
+  const messages = rows.flatMap((row): Message[] => {
+    if (row.kind === 'tool_call') {
+      if (row.toolName === 'AskUserQuestion' && row.result && !row.result.isError) {
+        const request = parseAskUserQuestionReceipt(row.result.content);
+        if (request?.toolCallId === row.toolCallId) {
+          return [{ id: row.key, role: 'question', request }];
+        }
+      }
+      return [
+        {
+          id: row.key,
+          ...timing(row),
+          role: 'tool',
+          name: row.toolName === '?' ? 'Tool call' : row.toolName,
+          argumentsText: row.argumentsComplete
+            ? JSON.stringify(row.toolInput, null, 2)
+            : row.rawArguments,
+          argumentsComplete: row.argumentsComplete,
+          result: row.result,
+        },
+      ];
+    }
     // Letta prepends harness context to the first stored user message.
     const text =
       row.kind === 'user'
-        ? row.text.replace(/^(?:\s*<system-reminder>[\s\S]*?<\/system-reminder>)+\s*/, '')
+        ? row.text
+            .replace(/^(?:\s*<system-reminder>[\s\S]*?<\/system-reminder>)+\s*/, '')
+            .replace(
+              /<task-notification>(?:(?!<task-notification>)[\s\S])*?<\/task-notification>/g,
+              (notification) => {
+                const parsed = parseAskUserQuestionNotif(notification);
+                for (const response of parsed) responses.set(response.toolCallId, response);
+                return parsed.length ? '' : notification;
+              },
+            )
         : row.text;
-    return text.trim() ? [{ id: row.key, role: row.kind, text }] : [];
+    return text.trim() ? [{ id: row.key, ...timing(row), role: row.kind, text }] : [];
   });
+  return messages.map((message) =>
+    message.role === 'question'
+      ? { ...message, response: responses.get(message.request.toolCallId) }
+      : message,
+  );
+}
+
+function markQuestionAnswered(messages: Message[], response: AskUserQuestionResponse) {
+  return messages.map((message) =>
+    message.role === 'question' &&
+    message.request.toolCallId === response.toolCallId &&
+    !message.response
+      ? { ...message, response }
+      : message,
+  );
 }
 
 function readId(value: unknown): string {
@@ -81,39 +171,204 @@ export function registerChatIpc(
     });
   }
 
-  async function history(conversationId: string) {
-    const [{ createTranscriptAccumulator }, client] = await Promise.all([
-      import('@letta-ai/letta-agent-sdk'),
-      runtime.client(),
-    ]);
+  handle(channels.cloudAccount, () => getCloudAccount());
+  handle(channels.updateCloudAccount, async (_sender, change) => {
+    const account = await updateCloudAccount(change);
+    runtime.retainCloudWorkspace(
+      account.connectionType === 'Local' ? undefined : account.workspaceId,
+    );
+    return account;
+  });
+
+  function handleWorkspace<T>(
+    channel: string,
+    action: (
+      sender: WebContents,
+      client: LettaAgentClient,
+      workspaceId: string | undefined,
+      ...args: unknown[]
+    ) => T | Promise<T>,
+  ) {
+    handle(channel, async (sender, ...args) =>
+      action(sender, await runtime.client(), undefined, ...args),
+    );
+    handleCloud(channel, (sender, client, workspaceId, _apiKey, ...args) =>
+      action(sender, client, workspaceId, ...args),
+    );
+  }
+
+  function handleCloud<T>(
+    channel: string,
+    action: (
+      sender: WebContents,
+      client: LettaAgentClient,
+      workspaceId: string,
+      apiKey: string,
+      ...args: unknown[]
+    ) => T | Promise<T>,
+  ) {
+    handle(cloudChannel(channel), async (sender, id, ...args) => {
+      const workspaceId = readId(id);
+      const apiKey = await getCloudCredential(workspaceId);
+      const client = await createCloudClient(apiKey);
+      try {
+        return await action(sender, client, workspaceId, apiKey, ...args);
+      } finally {
+        await client.close();
+      }
+    });
+  }
+
+  function scopedId(workspaceId: string | undefined, id: string) {
+    return workspaceId ? `${workspaceId}:${id}` : id;
+  }
+
+  function handleDirectory<T>(channel: string, action: (sender: WebContents, key: string) => T) {
+    handle(channel, (sender, id) => action(sender, readId(id)));
+    handle(cloudChannel(channel), async (sender, rawWorkspaceId, id) => {
+      const workspaceId = readId(rawWorkspaceId);
+      await getCloudCredential(workspaceId);
+      return action(sender, scopedId(workspaceId, readId(id)));
+    });
+  }
+
+  handleDirectory(channels.workingDirectory, (_sender, key) => getConversationDirectory(key));
+  handleDirectory(channels.chooseWorkingDirectory, async (sender, key) => {
+    const window = BrowserWindow.fromWebContents(sender);
+    if (!window) throw new Error('Couldn’t open the folder picker.');
+    const result = await dialog.showOpenDialog(window, {
+      title: 'Choose working directory',
+      defaultPath: await getConversationDirectory(key),
+      properties: ['openDirectory'],
+    });
+    const selected = result.filePaths[0];
+    if (result.canceled || !selected) return;
+    const directory = await realpath(selected);
+    if (!(await stat(directory)).isDirectory()) throw new Error('Choose an existing folder.');
+    await setConversationDirectory(key, directory);
+    return directory;
+  });
+
+  function handleCloudRequest<T>(
+    channel: string,
+    action: (apiKey: string, ...args: unknown[]) => Promise<T>,
+  ) {
+    handle(cloudChannel(channel), async (_sender, id, ...args) =>
+      action(await getCloudCredential(readId(id)), ...args),
+    );
+  }
+
+  function memoryAgentId(value: unknown) {
+    const id = readId(value);
+    if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error('Invalid agent ID.');
+    return id;
+  }
+
+  handle(channels.memory, (_sender, agentId) =>
+    runtime.withAppServer((client) => listMemory(client, memoryAgentId(agentId))),
+  );
+  handle(channels.memoryHistory, (_sender, agentId) =>
+    runtime.withAppServer((client) => listMemoryHistory(client, memoryAgentId(agentId))),
+  );
+  handleCloudRequest(channels.memory, (apiKey, agentId) =>
+    listCloudMemory(apiKey, memoryAgentId(agentId)),
+  );
+  handleCloudRequest(channels.memoryHistory, (apiKey, agentId) =>
+    listCloudMemoryHistory(apiKey, memoryAgentId(agentId)),
+  );
+
+  async function history(
+    client: LettaAgentClient,
+    conversationId: string,
+    liveTimings?: ReadonlyMap<string, MessageTiming>,
+  ) {
+    const { createTranscriptAccumulator } = await import('@letta-ai/letta-agent-sdk');
     const page = await client.conversations.listMessages(conversationId, {
       limit: 100,
       order: 'desc',
     });
-    return transcript(createTranscriptAccumulator().rebase(page, { order: 'desc' }));
+    const dates = new Map(page.messages.map(({ id, date }) => [id, Date.parse(date)]));
+    function timestamp(id?: string) {
+      const time = id ? dates.get(id) : undefined;
+      return Number.isFinite(time) ? time : undefined;
+    }
+    return transcript(createTranscriptAccumulator().rebase(page, { order: 'desc' }), (row) => {
+      const live = liveTimings?.get(row.key);
+      return {
+        startedAt: live?.startedAt ?? timestamp(row.uuid),
+        finishedAt:
+          live?.finishedAt ?? (row.kind === 'tool_call' ? timestamp(row.result?.uuid) : undefined),
+      };
+    });
+  }
+
+  async function listAgents(
+    client: LettaAgentClient,
+    workspaceId?: string,
+    cloudFavorites?: Promise<Agent[]>,
+  ) {
+    const [listed, favorites] = await Promise.all([
+      client.agents.list({ limit: 100 }),
+      cloudFavorites ?? [],
+    ]);
+    const agents = new Map(favorites.map((agent) => [agent.id, agent]));
+    for (const agent of listed) {
+      const { id, name, model } = agent;
+      const favorite =
+        workspaceId && (agents.has(id) || ('is_favorited' in agent && agent.is_favorited === true));
+      agents.set(id, {
+        id,
+        name,
+        model: model ?? agents.get(id)?.model,
+        favorite: favorite || undefined,
+      });
+    }
+    return Promise.all(
+      [...agents.values()].map(async (agent) => ({
+        ...agent,
+        avatar: await loadAgentAvatar(scopedId(workspaceId, agent.id)),
+      })),
+    );
   }
 
   handle(channels.agents, async () => {
-    const client = await runtime.client();
-    const agents = await client.agents.list({ limit: 100 });
-    return Promise.all(
-      agents.map(async ({ id, name, model }) => ({
-        id,
-        name,
-        model: model ?? undefined,
-        avatar: await loadAgentAvatar(id),
-      })),
-    );
+    const agents = await listAgents(await runtime.client());
+    if (agents.every((agent) => agent.avatar)) return agents;
+    return runtime
+      .withAppServer((client) =>
+        Promise.all(
+          agents.map(async (agent) => ({
+            ...agent,
+            avatar:
+              agent.avatar ?? (await loadMemoryAvatar(client, agent.id).catch(() => undefined)),
+          })),
+        ),
+      )
+      .catch(() => agents);
   });
+  handle(cloudChannel(channels.agentFavorite), async (_sender, id, rawAgentId, favorite) => {
+    const agentId = readId(rawAgentId);
+    if (typeof favorite !== 'boolean') throw new Error('Invalid favorite state.');
+    await setCloudAgentFavorite(await getCloudCredential(readId(id)), agentId, favorite);
+  });
+  handleCloudRequest(channels.agentAvatar, (apiKey, agentId) =>
+    getCloudAgentAvatar(apiKey, memoryAgentId(agentId)),
+  );
+  handleCloud(channels.agents, (_sender, client, workspaceId, apiKey) =>
+    listAgents(
+      client,
+      workspaceId,
+      listCloudFavorites(apiKey).catch(() => []),
+    ),
+  );
 
-  handle(channels.newAgent, async (_sender, input) => {
+  handleWorkspace(channels.newAgent, async (_sender, client, workspaceId, input) => {
     if (!input || typeof input !== 'object') throw new Error('Invalid agent details.');
     const { name, avatar } = input as { name?: unknown; avatar?: unknown };
     if (typeof name !== 'string' || !name.trim() || name.trim().length > 80) {
       throw new Error('Enter an agent name between 1 and 80 characters.');
     }
 
-    const client = await runtime.client();
     const { entries, availableHandles } = await client.models.list();
     const model =
       entries.find(({ isDefault, handle }) => isDefault && availableHandles?.includes(handle))
@@ -124,7 +379,7 @@ export function registerChatIpc(
       const agent: Agent = { id, name: name.trim(), model };
       if (picture) {
         try {
-          agent.avatar = await picture.save(id);
+          agent.avatar = await picture.save(scopedId(workspaceId, id));
         } catch (error) {
           console.error('Could not save agent picture', error);
           return { agent, photoError: 'Agent created. Violet couldn’t save its profile picture.' };
@@ -136,17 +391,20 @@ export function registerChatIpc(
     }
   });
 
-  async function loadModelCatalog(): Promise<ModelCatalog> {
-    const client = await runtime.client();
-    const { entries, availableHandles } = await client.models.list();
+  async function loadModelCatalog(client: LettaAgentClient): Promise<ModelCatalog> {
+    const { entries, availableHandles, byokProviderAliases } = await client.models.list();
     const models = new Map(entries.map(({ handle, label }) => [handle, { handle, label }]));
     for (const handle of availableHandles ?? []) {
       if (!models.has(handle)) models.set(handle, { handle, label: handle });
     }
-    return { models: [...models.values()], connectedHandles: availableHandles ?? null };
+    return {
+      models: [...models.values()],
+      connectedHandles: availableHandles ?? null,
+      byokProviderAliases,
+    };
   }
 
-  handle(channels.modelCatalog, loadModelCatalog);
+  handleWorkspace(channels.modelCatalog, (_sender, client) => loadModelCatalog(client));
   handle(channels.subscriptionUsage, (_sender, input): Promise<SubscriptionWindow[]> => {
     const providerName = readId(input);
     if (!/^[A-Za-z0-9._-]+$/.test(providerName)) return Promise.resolve([]);
@@ -296,34 +554,94 @@ export function registerChatIpc(
   handle(channels.cancelProviderSignIn, () => {
     runtime.cancelProviderSignIn();
   });
-  handle(channels.models, async () => {
-    const { models, connectedHandles } = await loadModelCatalog();
-    if (!connectedHandles) return models;
-    const connected = new Set(connectedHandles);
-    return models.filter(({ handle }) => connected.has(handle));
+  handleWorkspace(channels.models, async (_sender, client) => {
+    const { models, connectedHandles, byokProviderAliases } = await loadModelCatalog(client);
+    const connected = connectedHandles && new Set(connectedHandles);
+    const aliases = new Map(Object.entries(byokProviderAliases ?? {}));
+    return models
+      .filter(({ handle }) => !connected || connected.has(handle))
+      .map((model) => {
+        const provider = modelProviderId(model.handle);
+        return provider ? { ...model, providerId: aliases.get(provider) ?? provider } : model;
+      });
   });
 
-  handle(channels.conversations, async (_sender, agentId) => {
-    const client = await runtime.client();
-    const conversations = await client.conversations.list({
-      agentId: readId(agentId),
-      limit: 100,
-      orderBy: 'lastMessageAt',
-      order: 'desc',
-    });
+  handleWorkspace(channels.conversations, async (_sender, client, workspaceId, rawAgentId) => {
+    const agentId = readId(rawAgentId);
+    const [conversations, devicePins, cloudPins] = await Promise.all([
+      client.conversations.list({
+        agentId,
+        archiveStatus: 'unarchived',
+        limit: 100,
+        orderBy: 'lastMessageAt',
+        order: 'desc',
+      }),
+      listConversationPins(scopedId(workspaceId, agentId)),
+      workspaceId
+        ? getCloudCredential(workspaceId)
+            .then((apiKey) => listCloudConversationPins(apiKey, agentId))
+            .catch(() => [])
+        : [],
+    ]);
+    const pins = new Set([...devicePins, ...cloudPins.map(({ id }) => id)]);
+    const listed = new Set(conversations.map(({ id }) => id));
+    const olderCloudPins = cloudPins.filter(({ id, archived }) => !archived && !listed.has(id));
+    for (const { id } of cloudPins) listed.add(id);
+    const olderPins = await Promise.allSettled(
+      [...devicePins]
+        .filter((id) => !listed.has(id))
+        .map((id) => client.conversations.retrieve(id)),
+    );
+    const all = [
+      // The bundled local backend returns archived records even with archive_status set.
+      ...conversations.filter(({ archived }) => !archived),
+      ...olderCloudPins,
+      ...olderPins.flatMap((result) =>
+        result.status === 'fulfilled' && result.value.agent_id === agentId && !result.value.archived
+          ? [result.value]
+          : [],
+      ),
+    ];
     return Promise.all(
-      conversations.map(async (conversation) => {
-        const summary = conversationSummary(conversation);
+      all.map(async (conversation) => {
+        const summary = {
+          ...conversationSummary(conversation),
+          pinned:
+            pins.has(conversation.id) ||
+            Boolean(workspaceId && 'is_pinned' in conversation && conversation.is_pinned === true),
+        };
         if (!isUntitledConversation(conversation)) return summary;
         // Local Letta can report a timestamp for an empty conversation after reload.
-        const messages = await history(conversation.id).catch(() => undefined);
+        const messages = await history(client, conversation.id).catch(() => undefined);
         return { ...summary, draft: messages?.length === 0 };
       }),
     );
   });
 
-  async function openDraft(agentId: string): Promise<Conversation> {
-    const client = await runtime.client();
+  handleWorkspace(
+    channels.changeConversation,
+    async (_sender, client, workspaceId, rawAgentId, rawId, action) => {
+      const agentId = readId(rawAgentId);
+      const id = readId(rawId);
+      if (action !== 'pin' && action !== 'unpin' && action !== 'archive')
+        throw new Error('Invalid conversation action.');
+      const conversation = await client.conversations.retrieve(id);
+      if (conversation.agent_id !== agentId)
+        throw new Error('Conversation not found for this agent.');
+      if (action === 'archive') {
+        if (active.has(scopedId(workspaceId, id)))
+          throw new Error('Wait for the response to finish before archiving.');
+        await client.conversations.update(id, { archived: true });
+      } else if (workspaceId) {
+        await setCloudConversationPin(await getCloudCredential(workspaceId), id, action === 'pin');
+        await setConversationPin(scopedId(workspaceId, agentId), id, false);
+      } else {
+        await setConversationPin(scopedId(workspaceId, agentId), id, action === 'pin');
+      }
+    },
+  );
+
+  async function openDraft(client: LettaAgentClient, agentId: string): Promise<Conversation> {
     const limit = 100;
     let after: string | undefined;
     for (;;) {
@@ -337,7 +655,7 @@ export function registerChatIpc(
         if (
           !conversation.archived &&
           isUntitledConversation(conversation) &&
-          !(await history(conversation.id)).length
+          !(await history(client, conversation.id)).length
         ) {
           return { ...conversationSummary(conversation), draft: true };
         }
@@ -349,17 +667,20 @@ export function registerChatIpc(
     return { ...conversationSummary(await client.conversations.create({ agentId })), draft: true };
   }
 
-  handle(channels.newConversation, (_sender, rawAgentId) => {
+  handleWorkspace(channels.newConversation, (_sender, client, workspaceId, rawAgentId) => {
     const agentId = readId(rawAgentId);
-    const pending = openingDrafts.get(agentId);
+    const key = scopedId(workspaceId, agentId);
+    const pending = openingDrafts.get(key);
     if (pending) return pending;
 
-    const draft = openDraft(agentId).finally(() => openingDrafts.delete(agentId));
-    openingDrafts.set(agentId, draft);
+    const draft = openDraft(client, agentId).finally(() => openingDrafts.delete(key));
+    openingDrafts.set(key, draft);
     return draft;
   });
 
-  handle(channels.messages, (_sender, conversationId) => history(readId(conversationId)));
+  handleWorkspace(channels.messages, (_sender, client, _workspaceId, conversationId) =>
+    history(client, readId(conversationId)),
+  );
   handle(channels.schedules, (_sender, rawAgentId) => {
     const agentId = readId(rawAgentId);
     return runtime.withAppServer((client) => listSchedules(client, agentId));
@@ -384,108 +705,194 @@ export function registerChatIpc(
       changeSchedule(client, agentId, id, action, scheduledFor),
     );
   });
-
-  handle(channels.send, async (sender, rawId, rawInput): Promise<TurnResult> => {
-    const conversationId = readId(rawId);
-    const input = readChatInput(rawInput);
-    const content = toLettaMessage(input);
-    if (active.has(conversationId)) throw new Error('This chat is already responding.');
-
-    const turn: { session?: LettaCodeSession; stopped: boolean } = { stopped: false };
-    active.set(conversationId, turn);
-    let messages: Message[] = [];
-
-    try {
-      const [{ createTranscriptAccumulator }, client, previous] = await Promise.all([
-        import('@letta-ai/letta-agent-sdk'),
-        runtime.client(),
-        history(conversationId),
-      ]);
-      messages = previous;
-      if (turn.stopped) return { messages };
-
-      const session = client.resumeSession(conversationId, {
-        permissionMode: 'strict',
-        canUseTool: () => ({
-          behavior: 'deny',
-          message: 'Tool approvals are unavailable in Violet.',
-        }),
-      });
-      turn.session = session;
-      const accumulator = createTranscriptAccumulator();
-      const user: Message = { id: randomUUID(), role: 'user', text: messagePreview(input) };
-      const updatedModel = input.model
-        ? await session.updateModel({ modelHandle: input.model })
-        : undefined;
-      if (turn.stopped) return { messages };
-      await session.send(content);
-      messages = [...previous, user];
-      if (turn.stopped) await session.abort();
-
-      let failure: string | undefined;
-      let lastRows: readonly TranscriptRow[] | undefined;
-      for await (const event of session.stream()) {
-        if (event.type === 'error') failure = event.message;
-        if (event.type === 'result' && !event.success) {
-          failure =
-            event.errorDetail ?? event.error ?? failure ?? 'Letta could not complete this turn.';
-        }
-        const rows = accumulator.apply(event);
-        if (rows === lastRows) continue;
-        lastRows = rows;
-        messages = [
-          ...previous,
-          user,
-          ...transcript(rows).filter((message) => message.role === 'assistant'),
-        ];
-        if (!sender.isDestroyed()) {
-          const update: TurnUpdate = { conversationId, messages };
-          sender.send(channels.turn, update);
-        }
-      }
-
-      const saved = await history(conversationId);
-      const priorIds = new Set(previous.map(({ id }) => id));
-      const hasNewMessages = saved.some(({ id }) => !priorIds.has(id));
-      if (hasNewMessages) messages = saved;
-
-      let conversation: Conversation | undefined;
-      const firstMessage = !previous.length && saved.some(({ role }) => role === 'user');
-      if (hasNewMessages || updatedModel) {
-        try {
-          const stored = await client.conversations.retrieve(conversationId);
-          const title = Array.from(
-            (input.text || input.attachments[0]?.name || 'New chat').replace(/\s+/g, ' '),
-          )
-            .slice(0, 64)
-            .join('');
-          conversation = conversationSummary(
-            firstMessage && !stored.summary?.trim()
-              ? await client.conversations.update(conversationId, { summary: title })
-              : stored,
-          );
-          conversation.draft = saved.length === 0 && isUntitledConversation(stored);
-          if (updatedModel) conversation.model = updatedModel.modelHandle ?? input.model;
-        } catch (error) {
-          console.error('Could not refresh conversation details', error);
-        }
-      }
-      return { messages, conversation, error: turn.stopped ? undefined : failure };
-    } catch (error) {
-      if (turn.stopped) return { messages };
-      if (!messages.length) throw error;
-      return {
-        messages,
-        error: error instanceof Error ? error.message : 'The turn was interrupted.',
-      };
-    } finally {
-      turn.session?.close();
-      active.delete(conversationId);
-    }
+  handleCloudRequest(channels.schedules, (apiKey, agentId) =>
+    listCloudSchedules(apiKey, readId(agentId)),
+  );
+  handleCloudRequest(channels.saveSchedule, (apiKey, agentId, input, rawId) =>
+    saveCloudSchedule(
+      apiKey,
+      readId(agentId),
+      input,
+      rawId === undefined ? undefined : readId(rawId),
+    ),
+  );
+  handleCloudRequest(channels.deleteSchedule, (apiKey, agentId, id) =>
+    deleteCloudSchedule(apiKey, readId(agentId), readId(id)),
+  );
+  handleCloudRequest(channels.changeSchedule, (apiKey, agentId, id, action, scheduledFor) => {
+    if (action !== 'run' && action !== 'pause' && action !== 'resume')
+      throw new Error('Invalid schedule action.');
+    return changeCloudSchedule(apiKey, readId(agentId), readId(id), action, scheduledFor);
   });
 
-  handle(channels.stop, async (_sender, rawId) => {
-    const turn = active.get(readId(rawId));
+  handleWorkspace(
+    channels.send,
+    async (sender, client, workspaceId, rawId, rawInput): Promise<TurnResult> => {
+      const conversationId = readId(rawId);
+      const turnId = scopedId(workspaceId, conversationId);
+      const input = readChatInput(rawInput);
+      if (active.has(turnId)) throw new Error('This chat is already responding.');
+
+      const turn: { session?: LettaCodeSession; stopped: boolean } = { stopped: false };
+      active.set(turnId, turn);
+      let messages: Message[] = [];
+      const liveTimings = new Map<string, MessageTiming>();
+
+      function finishActivity() {
+        const now = Date.now();
+        messages = messages.map((message) => {
+          const timing = liveTimings.get(message.id);
+          if (!timing || (message.role !== 'reasoning' && message.role !== 'tool')) return message;
+          timing.finishedAt ??= now;
+          return { ...message, ...timing };
+        });
+      }
+
+      try {
+        const [{ createTranscriptAccumulator }, previous] = await Promise.all([
+          import('@letta-ai/letta-agent-sdk'),
+          history(client, conversationId),
+        ]);
+        messages = previous;
+        if (turn.stopped) return { messages };
+
+        let response: AskUserQuestionResponse | undefined;
+        if (input.questionAnswer) {
+          const { toolCallId, answers } = input.questionAnswer;
+          const question = previous.find(
+            (message) =>
+              message.role === 'question' &&
+              message.request.toolCallId === toolCallId &&
+              !message.response,
+          );
+          if (question?.role !== 'question') throw new Error('This question is no longer open.');
+          response = {
+            ...question.request,
+            type: 'ask_user_question_response',
+            status: 'answered',
+            answers,
+          };
+        }
+        const content = response ? prepareAskUserQuestionNotif(response) : toLettaMessage(input);
+        const thisDevice = workspaceId && (!input.computer || input.computer.kind === 'device');
+        const cwd =
+          !workspaceId || thisDevice
+            ? (input.cwd ?? (await getConversationDirectory(turnId)))
+            : undefined;
+        if (cwd && (!isAbsolute(cwd) || !(await stat(cwd).catch(() => null))?.isDirectory())) {
+          throw new Error('The working directory is unavailable. Choose another folder.');
+        }
+        const sessionClient = thisDevice
+          ? await runtime.cloudClient(workspaceId, await getCloudCredential(workspaceId))
+          : client;
+        if (turn.stopped) return { messages };
+        const session = sessionClient.resumeSession(conversationId, {
+          permissionMode: thisDevice ? 'standard' : 'unrestricted',
+          canUseTool: (name, input) =>
+            thisDevice && !(name === 'AskUserQuestion' && isAskUserQuestions(input.questions))
+              ? { behavior: 'deny', message: 'This tool requires approval to run on a computer.' }
+              : { behavior: 'allow' },
+          ...(cwd ? { cwd } : {}),
+        });
+        turn.session = session;
+        const accumulator = createTranscriptAccumulator();
+        const updatedModel = input.model
+          ? await session.updateModel({ modelHandle: input.model })
+          : undefined;
+        if (turn.stopped) return { messages };
+        await session.send(content);
+        const beforeReply: Message[] = response
+          ? markQuestionAnswered(previous, response)
+          : [...previous, { id: randomUUID(), role: 'user', text: messagePreview(input) }];
+        messages = beforeReply;
+        if (response) publish();
+        if (turn.stopped) await session.abort();
+
+        function publish() {
+          if (sender.isDestroyed()) return;
+          const update: TurnUpdate = { conversationId, messages };
+          sender.send(workspaceId ? cloudTurnChannel(workspaceId) : channels.turn, update);
+        }
+
+        let failure: string | undefined;
+        let lastRows: readonly TranscriptRow[] | undefined;
+        for await (const event of session.stream()) {
+          if (event.type === 'error') failure = event.message;
+          if (event.type === 'result' && !event.success) {
+            failure =
+              event.errorDetail ?? event.error ?? failure ?? 'Letta could not complete this turn.';
+          }
+          const rows = accumulator.apply(event);
+          if (rows === lastRows) continue;
+          lastRows = rows;
+          const now = Date.now();
+          for (const [index, row] of rows.entries()) {
+            const timing = liveTimings.get(row.key) ?? { startedAt: now };
+            const next = rows[index + 1];
+            if (
+              (row.kind === 'tool_call' && row.result) ||
+              (row.kind === 'reasoning' && next && next.kind !== 'reasoning')
+            ) {
+              timing.finishedAt ??= now;
+            }
+            liveTimings.set(row.key, timing);
+          }
+          messages = [
+            ...beforeReply,
+            ...transcript(rows, (row) => liveTimings.get(row.key)).filter(
+              (message) => message.role !== 'user',
+            ),
+          ];
+          publish();
+        }
+
+        finishActivity();
+        const saved = await history(client, conversationId, liveTimings);
+        const priorIds = new Set(previous.map(({ id }) => id));
+        const hasNewMessages = saved.some(({ id }) => !priorIds.has(id));
+        if (hasNewMessages) messages = response ? markQuestionAnswered(saved, response) : saved;
+
+        let conversation: Conversation | undefined;
+        const firstMessage =
+          !previous.some(({ role }) => role === 'user' || role === 'assistant') &&
+          saved.some(({ role }) => role === 'user');
+        if (hasNewMessages || updatedModel) {
+          try {
+            const stored = await client.conversations.retrieve(conversationId);
+            const title = Array.from(
+              (input.text || input.attachments[0]?.name || 'New chat').replace(/\s+/g, ' '),
+            )
+              .slice(0, 64)
+              .join('');
+            conversation = conversationSummary(
+              firstMessage && !stored.summary?.trim()
+                ? await client.conversations.update(conversationId, { summary: title })
+                : stored,
+            );
+            conversation.draft = saved.length === 0 && isUntitledConversation(stored);
+            if (updatedModel) conversation.model = updatedModel.modelHandle ?? input.model;
+          } catch (error) {
+            console.error('Could not refresh conversation details', error);
+          }
+        }
+        return { messages, conversation, error: turn.stopped ? undefined : failure };
+      } catch (error) {
+        finishActivity();
+        if (turn.stopped) return { messages };
+        if (!messages.length) throw error;
+        return {
+          messages,
+          error: error instanceof Error ? error.message : 'The turn was interrupted.',
+        };
+      } finally {
+        turn.session?.close();
+        active.delete(turnId);
+      }
+    },
+  );
+
+  handleWorkspace(channels.stop, async (_sender, _client, workspaceId, rawId) => {
+    const turn = active.get(scopedId(workspaceId, readId(rawId)));
     if (!turn) return;
     turn.stopped = true;
     await turn.session?.abort();

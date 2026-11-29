@@ -14,6 +14,7 @@ export interface AgentSchedule extends ScheduleInput {
   status: 'active' | 'paused' | 'fired' | 'missed' | 'cancelled';
   expiresAt: string | null;
   lastRunAt: string | null;
+  nextScheduledAt?: string | null;
 }
 
 export type ScheduleAction = 'run' | 'pause' | 'resume';
@@ -49,6 +50,11 @@ export function cronNext(cron: string, timezone: string, now: Date) {
 
 export function nextScheduleRun(schedule: AgentSchedule, now: Date): Date | undefined {
   if (schedule.status !== 'active') return;
+  if (schedule.nextScheduledAt !== undefined) {
+    if (!schedule.nextScheduledAt) return;
+    const next = new Date(schedule.nextScheduledAt);
+    return Number.isFinite(+next) ? next : undefined;
+  }
   try {
     const next = schedule.scheduledFor
       ? new Date(schedule.scheduledFor)

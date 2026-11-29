@@ -1,10 +1,13 @@
 import { app, nativeImage } from 'electron';
+import type { AppServerClient } from '@letta-ai/letta-code/app-server-client';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const dataPrefix = 'data:image/png;base64,';
 const maxDataLength = 256 * 1024;
+const maxMemoryPictureLength = 2 * 1024 * 1024;
+const pngHeader = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 function directory() {
   return join(app.getPath('userData'), 'agent-avatars');
@@ -28,6 +31,24 @@ export async function loadAgentAvatar(id: string) {
   }
 }
 
+export async function loadMemoryAvatar(client: AppServerClient, id: string) {
+  const result = await client.request(
+    'read_memory_file',
+    { agent_id: id, path: 'profile.png', encoding: 'base64' },
+    { timeoutMs: 2500, predicate: (message) => message.type === 'read_memory_file_response' },
+  );
+  if (
+    !result.success ||
+    result.encoding !== 'base64' ||
+    !result.content ||
+    result.content.length > maxMemoryPictureLength
+  ) {
+    return undefined;
+  }
+  const bytes = Buffer.from(result.content, 'base64');
+  return bytes.subarray(0, 8).equals(pngHeader) ? dataUrl(bytes) : undefined;
+}
+
 export async function prepareAgentAvatar(value: unknown) {
   if (value === undefined) return undefined;
   if (
@@ -39,7 +60,6 @@ export async function prepareAgentAvatar(value: unknown) {
   }
 
   const bytes = Buffer.from(value.slice(dataPrefix.length), 'base64');
-  const pngHeader = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
   // Validate the PNG and its dimensions before passing it to the image decoder.
   if (
     bytes.length < 24 ||

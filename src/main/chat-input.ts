@@ -8,7 +8,10 @@ import {
 
 export function readChatInput(raw: unknown): ChatInput {
   if (!raw || typeof raw !== 'object') throw new Error('Invalid message.');
-  const { text, model, attachments } = raw as Record<string, unknown>;
+  const { text, model, attachments, computer, cwd, questionAnswer } = raw as Record<
+    string,
+    unknown
+  >;
   if (typeof text !== 'string' || text.length > 32_000) {
     throw new Error('Enter a message up to 32,000 characters.');
   }
@@ -36,8 +39,64 @@ export function readChatInput(raw: unknown): ChatInput {
   if (files.reduce((size, file) => size + file.bytes.byteLength, 0) > attachmentLimits.totalBytes) {
     throw new Error('Attachments must total 6 MB or less.');
   }
-  if (!text.trim() && !files.length) throw new Error('Enter a message or add an attachment.');
-  return { text: text.trim(), model, attachments: files };
+  const answer = readQuestionAnswer(questionAnswer);
+  if (answer && (text.trim() || files.length || model)) {
+    throw new Error('Submit question answers separately.');
+  }
+  if (!answer && !text.trim() && !files.length) {
+    throw new Error('Enter a message or add an attachment.');
+  }
+  if (cwd !== undefined && (typeof cwd !== 'string' || !cwd || cwd.length > 32_768)) {
+    throw new Error('Invalid working directory.');
+  }
+  return {
+    text: text.trim(),
+    model,
+    attachments: files,
+    computer: readComputer(computer),
+    cwd,
+    questionAnswer: answer,
+  };
+}
+
+function readQuestionAnswer(value: unknown): ChatInput['questionAnswer'] {
+  if (value === undefined) return;
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !('toolCallId' in value) ||
+    typeof value.toolCallId !== 'string' ||
+    !value.toolCallId.trim() ||
+    value.toolCallId.length > 256 ||
+    !('answers' in value) ||
+    !value.answers ||
+    typeof value.answers !== 'object' ||
+    Array.isArray(value.answers)
+  ) {
+    throw new Error('Invalid question answers.');
+  }
+  const entries = Object.entries(value.answers as Record<string, unknown>);
+  if (!entries.length || entries.length > 4)
+    throw new Error('Answer each question before submitting.');
+  return {
+    toolCallId: value.toolCallId,
+    answers: Object.fromEntries(
+      entries.map(([question, answer]) => {
+        if (typeof answer !== 'string' || !answer.trim() || answer.length > 8_000) {
+          throw new Error('Enter an answer of up to 8,000 characters for each question.');
+        }
+        return [question, answer.trim()];
+      }),
+    ),
+  };
+}
+
+function readComputer(value: unknown): ChatInput['computer'] {
+  if (value === undefined) return;
+  if (value && typeof value === 'object' && 'kind' in value) {
+    if (value.kind === 'device' || value.kind === 'cloud') return { kind: value.kind };
+  }
+  throw new Error('Invalid execution environment.');
 }
 
 export function toLettaMessage(input: ChatInput): SendMessage {

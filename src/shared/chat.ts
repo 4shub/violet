@@ -1,10 +1,16 @@
 import type { AgentSchedule, ScheduleAction, ScheduleInput } from './schedules';
+import type { MemoryCommit, MemoryIndex } from './memory';
+import type {
+  AskUserQuestionReceipt,
+  AskUserQuestionResponse,
+} from '@letta-ai/letta-code/ask-user-question';
 
 export interface Agent {
   id: string;
   name: string;
   model?: string;
   avatar?: string;
+  favorite?: boolean;
 }
 
 export interface NewAgent {
@@ -17,8 +23,11 @@ export interface Conversation {
   title: string;
   lastMessageAt: string | null;
   draft?: boolean;
+  pinned?: boolean;
   model?: string;
 }
+
+export type ConversationAction = 'pin' | 'unpin' | 'archive';
 
 export interface SubscriptionWindow {
   remainingPercent: number;
@@ -28,11 +37,19 @@ export interface SubscriptionWindow {
 export interface ChatModel {
   handle: string;
   label: string;
+  providerId?: string;
+}
+
+export function modelProviderId(handle?: string) {
+  if (!handle) return undefined;
+  const separator = handle.indexOf('/');
+  return separator > 0 ? handle.slice(0, separator) : undefined;
 }
 
 export interface ModelCatalog {
   models: ChatModel[];
   connectedHandles: string[] | null;
+  byokProviderAliases?: Record<string, string>;
 }
 
 export interface ProviderField {
@@ -75,6 +92,21 @@ export interface ChatInput {
   text: string;
   model?: string;
   attachments: Attachment[];
+  computer?: ChatComputer;
+  cwd?: string;
+  questionAnswer?: QuestionAnswer;
+}
+
+export interface QuestionAnswer {
+  toolCallId: string;
+  answers: Record<string, string>;
+}
+
+export type ChatComputer = { kind: 'device' | 'cloud' };
+
+export interface DeviceDirectories {
+  get: (conversationId: string) => Promise<string>;
+  choose: (conversationId: string) => Promise<string | undefined>;
 }
 
 export const attachmentLimits = { count: 4, totalBytes: 6 * 1024 * 1024, textBytes: 128 * 1024 };
@@ -101,11 +133,29 @@ export function messagePreview(input: ChatInput) {
     .join('\n');
 }
 
-export interface Message {
-  id: string;
-  role: 'user' | 'assistant';
-  text: string;
+export interface MessageTiming {
+  startedAt?: number;
+  finishedAt?: number;
 }
+
+export type Message = MessageTiming &
+  (
+    | { id: string; role: 'user' | 'assistant' | 'reasoning'; text: string }
+    | {
+        id: string;
+        role: 'question';
+        request: AskUserQuestionReceipt;
+        response?: AskUserQuestionResponse;
+      }
+    | {
+        id: string;
+        role: 'tool';
+        name: string;
+        argumentsText?: string;
+        argumentsComplete: boolean;
+        result?: { content: string; isError: boolean };
+      }
+  );
 
 export interface TurnUpdate {
   conversationId: string;
@@ -118,12 +168,52 @@ export interface TurnResult {
   error?: string;
 }
 
+export const connectionTypes = ['Local', 'Cloud', 'Both'] as const;
+export type ConnectionType = (typeof connectionTypes)[number];
+export const lettaApiKeysUrl = 'https://chat.letta.com/preferences/api-keys';
+export const lettaModelsUrl = 'https://chat.letta.com/preferences/models';
+
+export function isConnectionType(value: unknown): value is ConnectionType {
+  return connectionTypes.some((type) => type === value);
+}
+
+export interface CloudAccountStatus {
+  connectionType: ConnectionType;
+  preferredEnvironment: Environment;
+  hasApiKey: boolean;
+  needsOnboarding?: boolean;
+  workspaceId?: string;
+}
+
+export type Environment = 'local' | 'cloud';
+
+export function cloudChannel(channel: string) {
+  return `${channel}:cloud`;
+}
+
+export function cloudTurnChannel(workspaceId: string) {
+  return `${channels.turn}:cloud:${workspaceId}`;
+}
+
+export type CloudAccountChange =
+  | { connectionType: ConnectionType; apiKey?: string }
+  | { preferredEnvironment: Environment }
+  | { apiKey: string | null; selectCloud?: true };
+
 export interface ChatApi {
+  deviceDirectories?: DeviceDirectories;
+  getCloudAccount: () => Promise<CloudAccountStatus>;
+  updateCloudAccount: (change: CloudAccountChange) => Promise<CloudAccountStatus>;
   listAgents: () => Promise<Agent[]>;
+  getAgentAvatar?: (agentId: string) => Promise<string | undefined>;
+  setAgentFavorite: (agentId: string, favorite: boolean) => Promise<void>;
   createAgent: (input: NewAgent) => Promise<{ agent: Agent; photoError?: string }>;
   listConversations: (agentId: string) => Promise<Conversation[]>;
+  changeConversation: (agentId: string, id: string, action: ConversationAction) => Promise<void>;
   createConversation: (agentId: string) => Promise<Conversation>;
   listSchedules: (agentId: string) => Promise<AgentSchedule[]>;
+  listMemory: (agentId: string) => Promise<MemoryIndex>;
+  listMemoryHistory: (agentId: string) => Promise<MemoryCommit[]>;
   saveSchedule: (
     agentId: string,
     input: ScheduleInput,
@@ -151,11 +241,20 @@ export interface ChatApi {
 }
 
 export const channels = {
+  cloudAccount: 'violet:cloud-account',
+  workingDirectory: 'violet:working-directory',
+  chooseWorkingDirectory: 'violet:choose-working-directory',
+  updateCloudAccount: 'violet:update-cloud-account',
   agents: 'violet:agents',
+  agentAvatar: 'violet:agent-avatar',
+  agentFavorite: 'violet:agent-favorite',
   newAgent: 'violet:new-agent',
   conversations: 'violet:conversations',
+  changeConversation: 'violet:change-conversation',
   newConversation: 'violet:new-conversation',
   schedules: 'violet:schedules',
+  memory: 'violet:memory',
+  memoryHistory: 'violet:memory-history',
   saveSchedule: 'violet:save-schedule',
   deleteSchedule: 'violet:delete-schedule',
   changeSchedule: 'violet:change-schedule',

@@ -1,18 +1,45 @@
-import type { ChatApi, ChatInput, NewAgent, ProviderConnection } from '../shared/chat';
+import {
+  channels,
+  type ChatApi,
+  type ChatInput,
+  type NewAgent,
+  type ProviderConnection,
+} from '../shared/chat';
+import { createChatApi } from '../shared/chat-api';
 import type { ScheduleAction, ScheduleInput } from '../shared/schedules';
 
 declare global {
   interface Window {
-    violet: ChatApi;
+    violet: ChatApi & Required<Pick<ChatApi, 'deviceDirectories'>>;
+    violetCloud: {
+      invoke<Result>(workspaceId: string, channel: string, ...args: unknown[]): Promise<Result>;
+      onTurnUpdate(
+        workspaceId: string,
+        listener: Parameters<ChatApi['onTurnUpdate']>[0],
+      ): () => void;
+    };
     violetPlatform?: string;
   }
 }
 
 export const chat = {
+  getCloudAccount: () => window.violet.getCloudAccount(),
+  updateCloudAccount: (change: Parameters<ChatApi['updateCloudAccount']>[0]) =>
+    window.violet.updateCloudAccount(change),
+  deviceDirectories: {
+    get: (conversationId: string) => window.violet.deviceDirectories.get(conversationId),
+    choose: (conversationId: string) => window.violet.deviceDirectories.choose(conversationId),
+  },
   listAgents: () => window.violet.listAgents(),
+  setAgentFavorite: (agentId: string, favorite: boolean) =>
+    window.violet.setAgentFavorite(agentId, favorite),
   createAgent: (input: NewAgent) => window.violet.createAgent(input),
   listConversations: (agentId: string) => window.violet.listConversations(agentId),
+  changeConversation: (...args: Parameters<ChatApi['changeConversation']>) =>
+    window.violet.changeConversation(...args),
   listSchedules: (agentId: string) => window.violet.listSchedules(agentId),
+  listMemory: (agentId: string) => window.violet.listMemory(agentId),
+  listMemoryHistory: (agentId: string) => window.violet.listMemoryHistory(agentId),
   saveSchedule: (agentId: string, input: ScheduleInput, scheduleId?: string) =>
     window.violet.saveSchedule(agentId, input, scheduleId),
   deleteSchedule: (agentId: string, scheduleId: string) =>
@@ -39,3 +66,30 @@ export const chat = {
   onTurnUpdate: (listener: Parameters<ChatApi['onTurnUpdate']>[0]) =>
     window.violet.onTurnUpdate(listener),
 } satisfies ChatApi;
+
+export function createCloudChat(workspaceId: string): ChatApi {
+  const avatars = new Map<string, { expires: number; request: Promise<string | undefined> }>();
+
+  return {
+    ...createChatApi(
+      (channel, ...args) => window.violetCloud.invoke(workspaceId, channel, ...args),
+      (listener) => window.violetCloud.onTurnUpdate(workspaceId, listener),
+    ),
+    getAgentAvatar(agentId) {
+      const now = Date.now();
+      const cached = avatars.get(agentId);
+      if (cached && cached.expires > now) return cached.request;
+      const request = window.violetCloud
+        .invoke<string | undefined>(workspaceId, channels.agentAvatar, agentId)
+        .catch(() => {
+          avatars.delete(agentId);
+          return undefined;
+        });
+      avatars.set(agentId, { expires: now + 5 * 60_000, request });
+      return request;
+    },
+    getCloudAccount: chat.getCloudAccount,
+    updateCloudAccount: chat.updateCloudAccount,
+    getSubscriptionUsage: () => Promise.resolve([]),
+  };
+}
