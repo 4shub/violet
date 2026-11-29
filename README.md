@@ -12,8 +12,12 @@
 
 Violet is an [MIT-licensed](LICENSE), open-source desktop client for [Letta](https://github.com/letta-ai/letta). It supports self-hosted Letta, with release builds for macOS and Windows x64.
 
-[Download Violet](https://github.com/4shub/violet/releases)
+## Downloads
 
-On Windows, extract the Windows x64 ZIP and open `Violet.exe` from the extracted folder.
+[Download Violet 0.1.0 Preview for Windows x64 (ZIP)](https://github.com/4shub/violet/releases/download/windows-preview-0.1.0/Violet-win32-x64-0.1.0.zip)
+
+Extract the entire ZIP, then open `Violet.exe` from the extracted folder. The Windows preview is unsigned.
+
+[All releases](https://github.com/4shub/violet/releases)
 
 [Contribute to Violet](Contributing.md)
