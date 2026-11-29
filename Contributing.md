@@ -17,11 +17,15 @@ Violet starts a bundled Letta Code App Server and uses the same local agent stor
 - Run `npm run storybook` to preview UI changes with sample data. Use the theme playground to check light and dark appearances and share a theme hash.
 - Run `npm run package` followed by `npm run test:e2e` to test the packaged desktop app against an isolated local Letta store.
 
-Open a pull request with a short summary and the checks you ran. Include a screenshot for visible UI changes. For a bug report, include your macOS version, steps to reproduce, and what you expected to happen. Remove API keys and private conversation data from screenshots and logs.
+Open a pull request with a short summary and the checks you ran. Include a screenshot for visible UI changes. For a bug report, include your operating system version, steps to reproduce, and what you expected to happen. Remove API keys and private conversation data from screenshots and logs.
 
-## Release for macOS
+## Desktop releases
 
-Run the [macOS Release workflow](https://github.com/4shub/violet/actions/workflows/release-macos.yml) manually to preview builds for Apple Silicon and Intel. Select **Sign and notarize the preview ZIPs** to exercise the signed release process. Both modes verify each ZIP and run the desktop tests on the app extracted from it. Signed builds also verify the Developer ID signature, stapled notarization ticket, and macOS distribution policy.
+Run the [Desktop Release workflow](https://github.com/4shub/violet/actions/workflows/release.yml) manually to preview ZIPs for Apple Silicon, Intel Mac, and Windows x64. The workflow verifies each archive and runs the desktop tests against the extracted app.
+
+The Windows ZIP is unsigned. Extract it and launch `Violet.exe`. To build it locally from Windows x64, run `npm ci` followed by `npm run make -- --platform win32 --arch x64`.
+
+Select **Sign and notarize the preview ZIPs** to exercise the macOS signing process. Signed macOS builds also verify the Developer ID signature, stapled notarization ticket, and macOS distribution policy.
 
 ### Set up Apple credentials
 
@@ -41,4 +45,4 @@ On macOS, `base64 -i /path/to/file | tr -d '\n' | pbcopy` copies an encoded cred
 
 ### Publish
 
-Push a tag such as `v0.1.0` that matches the version in `package.json`. GitHub publishes both ZIPs after signing, notarization, and verification succeed on both architectures. Tags with a prerelease version, such as `v0.2.0-beta.1`, publish as prereleases.
+Push a tag such as `v0.1.0` that matches the version in `package.json`. GitHub publishes all three ZIPs together after they pass verification and both macOS builds pass signing and notarization. Tags with a prerelease version, such as `v0.2.0-beta.1`, publish as prereleases.
