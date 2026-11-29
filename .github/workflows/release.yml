@@ -76,13 +76,19 @@ jobs:
           security unlock-keychain -p "$password" "$keychain"
           security import "$directory/certificate.p12" -P "$MACOS_CERTIFICATE_PASSWORD" \
             -f pkcs12 -k "$keychain" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain"
           rm "$directory/certificate.p12"
 
-          if ! security find-identity -v -p codesigning "$keychain" | grep -Fq 'Developer ID Application:'; then
+          security list-keychains -d user > "$directory/user-keychains"
+          xargs security list-keychains -d user -s "$keychain" < "$directory/user-keychains"
+          identity=$(security find-identity -v -p codesigning "$keychain" | awk '/"Developer ID Application:/ { print $2; exit }')
+          if [[ -z "$identity" ]]; then
             echo 'The PKCS#12 must contain a valid Developer ID Application identity and its private key.' >&2
             exit 1
           fi
+          cp /usr/bin/true "$directory/signing-test"
+          codesign --force --sign "$identity" --keychain "$keychain" --timestamp --options runtime "$directory/signing-test"
+          codesign --verify --strict "$directory/signing-test"
           echo "keychain=$keychain" >> "$GITHUB_OUTPUT"
           echo "notary_key=$directory/notary.p8" >> "$GITHUB_OUTPUT"
       - name: Package macOS app
@@ -98,6 +104,9 @@ jobs:
           SIGNING_DIRECTORY: ${{ steps.signing.outputs.directory }}
         run: |
           rm -f "$SIGNING_DIRECTORY/notary.p8" "$SIGNING_DIRECTORY/certificate.p12"
+          if [[ -f "$SIGNING_DIRECTORY/user-keychains" ]]; then
+            xargs security list-keychains -d user -s < "$SIGNING_DIRECTORY/user-keychains"
+          fi
           if [[ -f "$SIGNING_DIRECTORY/build.keychain-db" ]]; then
             security delete-keychain "$SIGNING_DIRECTORY/build.keychain-db"
           fi
