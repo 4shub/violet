@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-type Resource<T> =
+export type Resource<T> =
   { status: 'loading' } | { status: 'ready'; data: T } | { status: 'error'; message: string };
 
 export function describeError(error: unknown) {
@@ -12,6 +12,7 @@ export function useResource<T>(
   load: (key: string) => Promise<T>,
   key: string | undefined,
   pollMs?: number,
+  { keepReady = false } = {},
 ) {
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState<{ key: string; revision: number; result: Resource<T> }>();
@@ -29,11 +30,14 @@ export function useResource<T>(
         if (current) setState({ key: resourceKey, revision, result: { status: 'ready', data } });
       } catch (error) {
         if (current) {
-          setState({
+          setState((previous) => ({
             key: resourceKey,
             revision,
-            result: { status: 'error', message: describeError(error) },
-          });
+            result:
+              keepReady && previous?.key === resourceKey && previous.result.status === 'ready'
+                ? previous.result
+                : { status: 'error', message: describeError(error) },
+          }));
         }
       } finally {
         pending = false;
@@ -47,10 +51,12 @@ export function useResource<T>(
       current = false;
       clearInterval(timer);
     };
-  }, [key, load, pollMs, revision]);
+  }, [key, load, pollMs, revision, keepReady]);
 
   const result: Resource<T> =
-    state && state.key === key && state.revision === revision
+    state &&
+    state.key === key &&
+    (state.revision === revision || (keepReady && state.result.status === 'ready'))
       ? state.result
       : { status: 'loading' };
   return { result, refresh: () => setRevision((value) => value + 1) };

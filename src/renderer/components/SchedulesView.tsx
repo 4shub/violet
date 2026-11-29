@@ -3,6 +3,7 @@ import type { Agent, ChatApi } from '../../shared/chat';
 import { nextScheduleRun, type AgentSchedule, type ScheduleAction } from '../../shared/schedules';
 import { describeError, useResource } from '../use-resource';
 import { ActionMenu } from './ActionMenu';
+import { AgentPage } from './AgentPage';
 import { PaneMessage } from './PaneMessage';
 import { ScheduleDialog } from './ScheduleDialog';
 import { ScheduleSkeleton } from './ScheduleSkeleton';
@@ -32,11 +33,13 @@ function LastRun({ schedule }: { schedule: AgentSchedule }) {
 export function SchedulesView({
   agent,
   api,
+  cloud = false,
   scheduleId,
   onSelectSchedule,
 }: {
   agent: Agent;
   api: ChatApi;
+  cloud?: boolean;
   scheduleId?: string;
   onSelectSchedule: (id?: string) => void;
 }) {
@@ -123,101 +126,104 @@ export function SchedulesView({
   }
 
   return (
-    <main className="schedules-pane" aria-label="Agent schedules">
-      <section className="schedules-content" aria-labelledby="schedules-heading">
-        <header className="schedules-header">
-          {scheduleId ? (
-            <nav className="schedule-breadcrumb" aria-label="Schedule breadcrumb">
-              <button type="button" onClick={() => onSelectSchedule()}>
-                Schedules
-              </button>
-              <span aria-hidden="true">/</span>
-              <h2 id="schedules-heading">{selected?.name ?? 'Schedule'}</h2>
-            </nav>
+    <AgentPage
+      label="Agent schedules"
+      title={
+        scheduleId ? (
+          <nav className="schedule-breadcrumb" aria-label="Schedule breadcrumb">
+            <button type="button" onClick={() => onSelectSchedule()}>
+              Schedules
+            </button>
+            <span aria-hidden="true">/</span>
+            <h2 title={selected?.name}>{selected?.name ?? 'Schedule'}</h2>
+          </nav>
+        ) : (
+          'Schedules'
+        )
+      }
+      actions={
+        scheduleId ? (
+          selected && renderActions(selected)
+        ) : (
+          <div className="schedules-actions">
+            <select
+              className="settings-action"
+              aria-label="Order by"
+              value={order}
+              onChange={(event) => setOrder(event.target.value)}
+            >
+              <option value="next">Next run</option>
+              <option value="name">Name</option>
+            </select>
+            <button
+              type="button"
+              className="settings-action settings-action-primary"
+              onClick={() => setDialog({ mode: 'edit' })}
+            >
+              <span aria-hidden="true">+ </span>New schedule
+            </button>
+          </div>
+        )
+      }
+    >
+      {feedback && (
+        <p
+          className={feedback.error ? 'inline-error' : 'model-settings-note'}
+          role={feedback.error ? 'alert' : 'status'}
+        >
+          {feedback.message}
+        </p>
+      )}
+      {result.status === 'loading' && <ScheduleSkeleton detail={Boolean(scheduleId)} />}
+      {result.status === 'error' && (
+        <PaneMessage title="Couldn’t load schedules" onRetry={reload}>
+          {result.message}
+        </PaneMessage>
+      )}
+      {result.status === 'ready' &&
+        (scheduleId ? (
+          selected ? (
+            <article className="schedule-detail">
+              <h3>Prompt</h3>
+              <p>{selected.prompt}</p>
+              {selected.description && (
+                <>
+                  <h3>Details</h3>
+                  <p>{selected.description}</p>
+                </>
+              )}
+            </article>
           ) : (
-            <h2 id="schedules-heading">Schedules</h2>
-          )}
-          {scheduleId ? (
-            selected && renderActions(selected)
-          ) : (
-            <div className="schedules-actions">
-              <select
-                className="settings-action"
-                aria-label="Order by"
-                value={order}
-                onChange={(event) => setOrder(event.target.value)}
-              >
-                <option value="next">Next run</option>
-                <option value="name">Name</option>
-              </select>
-              <button
-                type="button"
-                className="settings-action settings-action-primary"
-                onClick={() => setDialog({ mode: 'edit' })}
-              >
-                <span aria-hidden="true">+ </span>New schedule
-              </button>
-            </div>
-          )}
-        </header>
-        {feedback && (
-          <p
-            className={feedback.error ? 'inline-error' : 'model-settings-note'}
-            role={feedback.error ? 'alert' : 'status'}
-          >
-            {feedback.message}
-          </p>
-        )}
-        {result.status === 'loading' && <ScheduleSkeleton detail={Boolean(scheduleId)} />}
-        {result.status === 'error' && (
-          <PaneMessage title="Couldn’t load schedules" onRetry={reload}>
-            {result.message}
-          </PaneMessage>
-        )}
-        {result.status === 'ready' &&
-          (scheduleId ? (
-            selected ? (
-              <article className="schedule-detail">
-                <h3>Prompt</h3>
-                <p>{selected.prompt}</p>
-                {selected.description && (
-                  <>
-                    <h3>Details</h3>
-                    <p>{selected.description}</p>
-                  </>
-                )}
-              </article>
-            ) : (
-              <p className="model-settings-note">Schedule not found.</p>
-            )
-          ) : cards.length ? (
-            <ul className="schedule-list">
-              {cards.map(({ schedule }) => (
-                <li key={schedule.id} className="schedule-card">
-                  <div className="schedule-card-details">
-                    <h3>
-                      <button
-                        type="button"
-                        className="schedule-title"
-                        onClick={() => onSelectSchedule(schedule.id)}
-                      >
-                        {schedule.name}
-                      </button>
-                    </h3>
-                    {schedule.description && <p>{schedule.description}</p>}
-                    <LastRun schedule={schedule} />
-                  </div>
-                  {renderActions(schedule)}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="model-settings-note">No schedules yet.</p>
-          ))}
-      </section>
+            <p className="model-settings-note">Schedule not found.</p>
+          )
+        ) : cards.length ? (
+          <ul className="schedule-list">
+            {cards.map(({ schedule }) => (
+              <li key={schedule.id} className="schedule-card">
+                <div className="schedule-card-details">
+                  <h3>
+                    <button
+                      type="button"
+                      className="schedule-title"
+                      onClick={() => onSelectSchedule(schedule.id)}
+                    >
+                      {schedule.name}
+                    </button>
+                  </h3>
+                  {schedule.description && <p>{schedule.description}</p>}
+                  <LastRun schedule={schedule} />
+                </div>
+                {renderActions(schedule)}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="model-settings-note">No schedules yet.</p>
+        ))}
       {dialog && (
         <ScheduleDialog
           schedule={dialog.schedule}
+          defaultTimezone={cloud ? 'UTC' : undefined}
           deleting={dialog.mode === 'delete'}
           onClose={() => setDialog(undefined)}
           onSave={async (input) => {
@@ -239,6 +245,6 @@ export function SchedulesView({
           }
         />
       )}
-    </main>
+    </AgentPage>
   );
 }

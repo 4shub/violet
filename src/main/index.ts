@@ -1,6 +1,7 @@
-import { app, BrowserWindow, nativeTheme } from 'electron';
+import { app, BrowserWindow, nativeTheme, shell } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { externalWebUrl } from '../shared/external-url';
 import { registerChatIpc } from './chat-ipc';
 import { LocalRuntime } from './local-runtime';
 
@@ -55,7 +56,15 @@ function openWindow() {
 
   window.once('ready-to-show', () => window.show());
 
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    const destination = externalWebUrl(url);
+    if (destination) {
+      void shell.openExternal(destination).catch((error: unknown) => {
+        console.error('Could not open the link in the browser', error);
+      });
+    }
+    return { action: 'deny' };
+  });
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => {
     callback(false);

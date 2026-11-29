@@ -1,23 +1,34 @@
-import type { Agent } from '../../shared/chat';
+import type { Agent, ConnectionType, Environment } from '../../shared/chat';
 import { Avatar } from './Avatar';
+import { EnvironmentPicker } from './EnvironmentPicker';
 
 export function WindowBar({
   agent,
+  loading,
   title,
   canGoBack,
   canGoForward,
   sidebarsOpen,
   sidebarsLocked = false,
+  connectionType,
+  environment,
+  onSelectEnvironment,
+  onConfigureLetta,
   onBack,
   onForward,
   onToggleSidebars,
 }: {
   agent?: Agent;
+  loading: boolean;
   title?: string;
   canGoBack: boolean;
   canGoForward: boolean;
   sidebarsOpen: boolean;
   sidebarsLocked?: boolean;
+  connectionType: ConnectionType;
+  environment: Environment;
+  onSelectEnvironment: (environment: Environment) => void;
+  onConfigureLetta: () => void;
   onBack: () => void;
   onForward: () => void;
   onToggleSidebars: () => void;
@@ -60,13 +71,29 @@ export function WindowBar({
         </button>
       </div>
       <div className="window-context">
-        {agent && (
-          <span title={agent.name}>
-            <Avatar agent={agent} small />
+        {(agent || loading) && (
+          <span className="window-avatar" title={agent?.name}>
+            {agent ? (
+              <Avatar agent={agent} small />
+            ) : (
+              <span className="avatar skeleton" aria-hidden="true" />
+            )}
           </span>
         )}
-        <h1 title={title ?? agent?.name}>{title ?? agent?.name ?? 'Violet'}</h1>
+        <h1 title={title ?? agent?.name} aria-label={loading ? 'Violet' : undefined}>
+          {loading ? (
+            <span className="window-title-skeleton skeleton" aria-hidden="true" />
+          ) : (
+            (title ?? agent?.name ?? 'Violet')
+          )}
+        </h1>
       </div>
+      <EnvironmentPicker
+        connectionType={connectionType}
+        environment={environment}
+        onSelect={onSelectEnvironment}
+        onConfigure={onConfigureLetta}
+      />
     </header>
   );
 }

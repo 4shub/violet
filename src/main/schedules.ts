@@ -19,7 +19,10 @@ function summary(task: Task): AgentSchedule {
   };
 }
 
-function readFields(raw: unknown, existing?: Task) {
+export function readScheduleFields(
+  raw: unknown,
+  existing?: Pick<Task, 'cron' | 'scheduled_for' | 'status'>,
+) {
   if (!raw || typeof raw !== 'object') throw new Error('Invalid schedule.');
   const { name, description, prompt, cron, timezone, scheduledFor } = raw as Record<
     string,
@@ -94,7 +97,7 @@ export async function saveSchedule(
   id?: string,
 ) {
   const existing = id ? await requireTask(client, agentId, id) : undefined;
-  const fields = readFields(raw, existing);
+  const fields = readScheduleFields(raw, existing);
   const result = existing
     ? await client.request(
         'cron_update',

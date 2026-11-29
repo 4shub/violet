@@ -2,17 +2,22 @@ import {
   messagePreview,
   type Agent,
   type ChatApi,
+  type CloudAccountStatus,
   type Conversation,
   type Message,
   type TurnUpdate,
 } from '../../shared/chat';
+import type { MemoryCommit, MemoryFile } from '../../shared/memory';
 import type { AgentSchedule } from '../../shared/schedules';
 
 export const scenarios = {
   loading: 'Loading agents',
   loadingChats: 'Loading conversations',
   loadingSchedules: 'Loading schedules',
+  loadingMemory: 'Loading memory',
   populated: 'Active conversation',
+  longChat: 'Long conversation with Markdown',
+  chatActivity: 'Thinking and tool calls',
   blank: 'New conversation',
   agents: 'Agent with no conversations',
   empty: 'No agents',
@@ -30,6 +35,57 @@ const agents: Agent[] = [
 function minutesAgo(minutes: number) {
   return new Date(Date.now() - minutes * 60_000).toISOString();
 }
+
+const memoryFiles: MemoryFile[] = (
+  [
+    ['persona.md', '# Persona\nWrite brief, practical release notes. Ask before publishing.', 9],
+    ['system/workspace.md', '# Workspace\nViolet uses Electron, React, and Letta Code.', 6],
+    ['system/preferences.md', '# Preferences\nFollow the system appearance.', 3],
+    [
+      'projects/violet.md',
+      '# Violet\nBuild chat and agent management around the local App Server.',
+      12,
+    ],
+    [
+      'references/releases.md',
+      '# Releases\nRecord version, platform, and the matching test run.',
+      4,
+    ],
+    ['notes/testing.md', '# Testing\nUse a disposable profile for desktop checks.', 2],
+    ['skills/release-notes/SKILL.md', '# Release notes\nGroup changes by what users can do.', 7],
+    ['skills/theme-review/SKILL.md', '# Theme review\nCheck light and dark Storybook previews.', 4],
+    ['skills/chat-triage/SKILL.md', '# Chat triage\nCheck the transcript before responding.', 2],
+  ] as const
+).map(([path, text, repeats]) => {
+  const preview = (text + '\n\n').repeat(repeats).trim();
+  return {
+    path,
+    bytes: new TextEncoder().encode(preview).length,
+    preview,
+    truncated: false,
+  };
+});
+
+const memoryCommits: MemoryCommit[] = [
+  {
+    sha: 'f30c7a8fce38',
+    message: 'Document release note workflow',
+    timestamp: minutesAgo(25),
+    author: 'Atlas',
+  },
+  {
+    sha: '1d43bd69182f',
+    message: 'Update workspace preferences',
+    timestamp: minutesAgo(180),
+    author: 'Atlas',
+  },
+  {
+    sha: '5aefa62dd10b',
+    message: 'Initialize memory',
+    timestamp: minutesAgo(2880),
+    author: 'Letta Agent',
+  },
+];
 
 const conversations: Array<Conversation & { agentId: string }> = [
   {
@@ -65,10 +121,104 @@ const sample: Message[] = [
   },
 ];
 
+const markdownExample = [
+  '## Release checklist',
+  'The **desktop build** is ready for review.',
+  '- [x] Run the smoke tests\n- [ ] Review the release notes',
+  '| Platform | Status |\n| --- | --- |\n| macOS | Ready |\n| Linux | Pending |',
+  '```sh\nnpm run check\n```',
+  '> Verify the installer on a clean profile.',
+].join('\n\n');
+
+const longHistory: Message[] = Array.from({ length: 600 }, (_, index) => ({
+  id: `history-${index + 1}`,
+  role: index % 2 ? 'assistant' : 'user',
+  text:
+    index === 599
+      ? markdownExample
+      : index % 7 === 3
+        ? `### Message ${index + 1}\n\n${markdownExample}`
+        : `Message ${index + 1}\n\n${index % 2 ? 'The checklist is ready.' : 'Can you check the next release item?'}`,
+}));
+
+const activitySample: Message[] = [
+  { id: 'activity-user', role: 'user', text: 'Check the release notes and update the checklist.' },
+  {
+    id: 'activity-thinking',
+    role: 'reasoning',
+    text: 'I’ll find the latest release notes before updating the checklist.',
+    startedAt: 1000,
+    finishedAt: 5000,
+  },
+  {
+    id: 'activity-search',
+    role: 'tool',
+    name: 'search_notes',
+    argumentsText: '{ "query": "Violet release" }',
+    argumentsComplete: true,
+    startedAt: 5000,
+    finishedAt: 52000,
+    result: { content: 'Release notes found. The desktop smoke test passed.', isError: false },
+  },
+  {
+    id: 'activity-update',
+    role: 'tool',
+    name: 'update_checklist',
+    argumentsText: '{ "task": "Desktop smoke test", "done": true }',
+    argumentsComplete: true,
+    startedAt: 52000,
+    finishedAt: 69000,
+    result: { content: 'The release checklist is read-only.', isError: true },
+  },
+  {
+    id: 'activity-reply',
+    role: 'assistant',
+    text: 'The release notes confirm the desktop smoke test passed. The checklist is read-only, so it still needs a manual update.',
+  },
+];
+
+function activityStages(turnId: string) {
+  const startedAt = Date.now();
+  const thinking: Message = {
+    id: `${turnId}-thinking`,
+    role: 'reasoning',
+    text: 'I’ll check the saved notes for the latest release status.',
+    startedAt,
+  };
+  const thought = { ...thinking, finishedAt: startedAt + 1200 };
+  const tool: Extract<Message, { role: 'tool' }> = {
+    id: `${turnId}-search`,
+    role: 'tool',
+    name: 'search_notes',
+    argumentsComplete: false,
+    argumentsText: '{ "query":',
+    startedAt: thought.finishedAt,
+  };
+  const running = {
+    ...tool,
+    argumentsText: '{ "query": "release status" }',
+    argumentsComplete: true,
+  };
+  const complete = {
+    ...running,
+    finishedAt: thought.finishedAt + 2700,
+    result: { content: 'The desktop smoke test passed.', isError: false },
+  };
+  return [
+    { messages: [thinking], duration: 1200 },
+    { messages: [thought, tool], duration: 1200 },
+    { messages: [thought, running], duration: 1500 },
+    { messages: [thought, complete], duration: 400 },
+  ];
+}
+
 export function createDemoChat(scenario: Scenario): ChatApi {
   const workspaceAgents = scenario === 'empty' ? [] : [...agents];
   const chats = scenario === 'agents' ? [] : [...conversations];
-  const history = new Map<string, Message[]>(scenario === 'populated' ? [['release', sample]] : []);
+  const history = new Map<string, Message[]>();
+  if (scenario === 'populated') history.set('release', sample);
+  if (scenario === 'longChat') history.set('release', [...activitySample, ...longHistory]);
+  if (scenario === 'chatActivity') history.set('release', activitySample);
   const inactive = new Set<string>();
   const scheduleDefaults = {
     status: 'active',
@@ -112,8 +262,8 @@ export function createDemoChat(scenario: Scenario): ChatApi {
   const listeners = new Set<(update: TurnUpdate) => void>();
   let sequence = 0;
   const connectedModels = [
-    { handle: 'demo/sonnet', label: 'Claude Sonnet' },
-    { handle: 'chatgpt-plus-pro/demo-gpt', label: 'GPT' },
+    { handle: 'demo/sonnet', label: 'Claude Sonnet', providerId: 'anthropic' },
+    { handle: 'chatgpt-plus-pro/demo-gpt', label: 'GPT', providerId: 'chatgpt' },
   ];
   const providers = [
     { id: 'chatgpt', name: 'ChatGPT (Codex subscription)', browserSignIn: true },
@@ -129,16 +279,55 @@ export function createDemoChat(scenario: Scenario): ChatApi {
     { id: 'fireworks', name: 'Fireworks AI' },
   ];
   const connectedProviders = new Set<string>();
+  let cloudAccount: CloudAccountStatus = {
+    connectionType: 'Local',
+    preferredEnvironment: 'local',
+    hasApiKey: false,
+  };
   const modelFor = (provider: (typeof providers)[number]) => ({
     handle: `demo/${provider.id}`,
     label: provider.name,
+    providerId: provider.id,
   });
 
   return {
+    getCloudAccount: () => Promise.resolve(cloudAccount),
+    updateCloudAccount: (change) => {
+      cloudAccount = { ...cloudAccount };
+      if ('connectionType' in change) {
+        cloudAccount.connectionType = change.connectionType;
+        if (change.connectionType !== 'Both') {
+          cloudAccount.preferredEnvironment = change.connectionType === 'Cloud' ? 'cloud' : 'local';
+        }
+      } else if ('preferredEnvironment' in change) {
+        cloudAccount.preferredEnvironment = change.preferredEnvironment;
+      } else {
+        cloudAccount.hasApiKey = Boolean(change.apiKey?.trim());
+        cloudAccount.workspaceId = cloudAccount.hasApiKey ? 'demo-cloud' : undefined;
+        if (change.apiKey === null && cloudAccount.connectionType === 'Both') {
+          cloudAccount.preferredEnvironment = 'local';
+        } else if (change.selectCloud && cloudAccount.hasApiKey) {
+          cloudAccount.preferredEnvironment = 'cloud';
+        }
+      }
+      return Promise.resolve(cloudAccount);
+    },
+    listMemory: (agentId) =>
+      scenario === 'loadingMemory'
+        ? new Promise(() => {})
+        : Promise.resolve({ enabled: true, files: agentId === 'atlas' ? memoryFiles : [] }),
+    listMemoryHistory: (agentId) => Promise.resolve(agentId === 'atlas' ? memoryCommits : []),
     listAgents: () => {
       if (scenario === 'loading') return new Promise<Agent[]>(() => {});
       if (scenario === 'error') return Promise.reject(new Error('The local App Server stopped.'));
       return Promise.resolve([...workspaceAgents]);
+    },
+    setAgentFavorite: (id, favorite) => {
+      const index = workspaceAgents.findIndex((agent) => agent.id === id);
+      const agent = workspaceAgents[index];
+      if (!agent) return Promise.reject(new Error('Agent not found.'));
+      workspaceAgents[index] = { ...agent, favorite };
+      return Promise.resolve();
     },
     createAgent: (input) => {
       if (scenario === 'error') return Promise.reject(new Error('The local App Server stopped.'));
@@ -149,6 +338,14 @@ export function createDemoChat(scenario: Scenario): ChatApi {
     listConversations: (agentId) => {
       if (scenario === 'loadingChats') return new Promise<Conversation[]>(() => {});
       return Promise.resolve(chats.filter((item) => item.agentId === agentId));
+    },
+    changeConversation: (agentId, id, action) => {
+      const index = chats.findIndex((item) => item.id === id && item.agentId === agentId);
+      const conversation = chats[index];
+      if (!conversation) return Promise.reject(new Error('Conversation not found.'));
+      if (action === 'archive') chats.splice(index, 1);
+      else chats[index] = { ...conversation, pinned: action === 'pin' };
+      return Promise.resolve();
     },
     listSchedules: (agentId) =>
       scenario === 'loadingSchedules'
@@ -267,15 +464,43 @@ export function createDemoChat(scenario: Scenario): ChatApi {
       const user: Message = { id: `user-${++sequence}`, role: 'user', text: messagePreview(input) };
       const reply: Message = { id: `assistant-${++sequence}`, role: 'assistant', text: '' };
       const before = [...(history.get(id) ?? []), user];
-      const answer = 'This preview uses sample data. Theme changes only affect the preview.';
-      for (const chunk of answer.match(/.{1,7}/g) ?? []) {
+      let messages = before;
+      function publish(next: Message[]) {
+        messages = next;
+        for (const listener of listeners) listener({ conversationId: id, messages });
+      }
+
+      if (scenario === 'chatActivity') {
+        for (const stage of activityStages(user.id)) {
+          if (inactive.has(id)) break;
+          publish([...before, ...stage.messages]);
+          await new Promise((resolve) => setTimeout(resolve, stage.duration));
+        }
+      }
+
+      const activity = messages;
+      const answer =
+        scenario === 'chatActivity'
+          ? 'The latest release notes confirm that the desktop smoke test passed.'
+          : scenario === 'longChat'
+            ? markdownExample
+            : 'This preview uses sample data. Theme changes only affect the preview.';
+      for (const chunk of answer.match(/[\s\S]{1,7}/g) ?? []) {
         await new Promise((resolve) => setTimeout(resolve, 50));
         if (inactive.has(id)) break;
         reply.text += chunk;
-        for (const listener of listeners)
-          listener({ conversationId: id, messages: [...before, { ...reply }] });
+        publish([...activity, { ...reply }]);
       }
-      const messages = reply.text ? [...before, reply] : before;
+      if (inactive.has(id)) {
+        const finishedAt = Date.now();
+        messages = messages.map((message, index) =>
+          index >= before.length &&
+          message.startedAt !== undefined &&
+          message.finishedAt === undefined
+            ? { ...message, finishedAt }
+            : message,
+        );
+      }
       history.set(id, messages);
       const index = chats.findIndex((item) => item.id === id);
       const item = chats[index];

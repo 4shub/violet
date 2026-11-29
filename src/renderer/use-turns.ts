@@ -35,12 +35,9 @@ export function useTurns(api: ChatApi) {
   function send(agentId: string, id: string, input: ChatInput, messages: Message[]) {
     if (running.current.has(id)) return false;
     running.current.add(id);
-    const optimistic: Message = {
-      id: crypto.randomUUID(),
-      role: 'user',
-      text: messagePreview(input),
-    };
-    const base = [...messages, optimistic];
+    const base: Message[] = input.questionAnswer
+      ? messages
+      : [...messages, { id: crypto.randomUUID(), role: 'user', text: messagePreview(input) }];
     setTurns((current) => ({ ...current, [id]: { agentId, busy: true, messages: base } }));
 
     void api.send(id, input).then(
