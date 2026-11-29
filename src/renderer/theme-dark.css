@@ -1,0 +1,24 @@
+:root {
+  /* macOS-inspired dark surfaces, labels, and accent colors. */
+  --color-scheme: dark;
+  --color-canvas: #1e1e1e;
+  --color-sidebar: #29292b;
+  --color-header: #2c2c2e;
+  --color-surface: #2c2c2e;
+  --color-text: #f0f0f2;
+  --color-muted: #b5b5bd;
+  --color-border: #3d3d40;
+  --color-border-strong: #6a6a71;
+  --color-hover: #37373a;
+  --color-error: #ff8589;
+  --color-dialog-backdrop: #0007;
+  --shadow-workspace: 0 0 8px #0005;
+
+  --color-accent: #5cb8ff;
+  --color-on-accent: #102337;
+  --color-accent-text: #d7ebff;
+  --color-accent-surface: #435363;
+  --color-accent-hover: #3c454f;
+  --color-selection: #263d56;
+  --color-bubble: #27394e;
+}

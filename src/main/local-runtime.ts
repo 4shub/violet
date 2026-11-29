@@ -1,0 +1,147 @@
+import type { LettaAgentClient } from '@letta-ai/letta-agent-sdk';
+import type {
+  AppServerClient,
+  AppServerClientOptions,
+} from '@letta-ai/letta-code/app-server-client';
+import { execFile, spawn } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import { promisify } from 'node:util';
+
+const runFile = promisify(execFile);
+
+export class LocalRuntime {
+  private startup?: Promise<{ client: LettaAgentClient; options: AppServerClientOptions }>;
+  private stopServer?: () => void;
+  private closing = false;
+  private providerSignIn?: AbortController;
+
+  constructor(private readonly cliPath: string) {}
+
+  async client(): Promise<LettaAgentClient> {
+    return (await this.connection()).client;
+  }
+
+  async withAppServer<T>(action: (client: AppServerClient) => Promise<T>): Promise<T> {
+    const [{ createAppServerClient }, { options }] = await Promise.all([
+      import('@letta-ai/letta-code/app-server-client'),
+      this.connection(),
+    ]);
+    const client = createAppServerClient(options);
+    try {
+      await client.connect();
+      return await action(client);
+    } finally {
+      client.close();
+    }
+  }
+
+  async connectChatGpt() {
+    if (this.closing || this.providerSignIn) throw new Error('Sign-in is unavailable right now.');
+    const signIn = new AbortController();
+    this.providerSignIn = signIn;
+    try {
+      await runFile(process.execPath, [this.cliPath, '--backend', 'local', 'connect', 'chatgpt'], {
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+        signal: signIn.signal,
+        timeout: 5 * 60_000,
+        windowsHide: true,
+      });
+    } catch {
+      if (signIn.signal.aborted) throw new Error('ChatGPT sign-in was cancelled.');
+      throw new Error('ChatGPT sign-in didn’t complete. Try connecting again.');
+    } finally {
+      this.providerSignIn = undefined;
+    }
+  }
+
+  cancelProviderSignIn() {
+    this.providerSignIn?.abort();
+  }
+
+  private connection() {
+    if (this.closing) return Promise.reject(new Error('Violet is closing.'));
+    this.startup ??= this.start().catch((error: unknown) => {
+      this.startup = undefined;
+      throw error;
+    });
+    return this.startup;
+  }
+
+  close() {
+    this.closing = true;
+    this.cancelProviderSignIn();
+    this.stopServer?.();
+  }
+
+  private async start() {
+    const { LettaAgentClient } = await import('@letta-ai/letta-agent-sdk');
+    if (this.closing) throw new Error('Violet is closing.');
+
+    const authToken = randomBytes(32).toString('hex');
+    const tokenDigest = createHash('sha256').update(authToken).digest('hex');
+    const child = spawn(
+      process.execPath,
+      [
+        this.cliPath,
+        'server',
+        '--backend',
+        'local',
+        '--listen',
+        'ws://127.0.0.1:0',
+        '--ws-auth',
+        'capability-token',
+        '--ws-token-sha256',
+        tokenDigest,
+      ],
+      {
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', LETTA_CRON_SCHEDULER_SCOPE: 'local' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      },
+    );
+    const stop = () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+    };
+    this.stopServer = stop;
+
+    const url = await new Promise<string>((resolve, reject) => {
+      let stdout = '';
+      let stderr = '';
+      const deadline = setTimeout(() => {
+        stop();
+        reject(new Error('Timed out starting the local Letta server.'));
+      }, 20_000);
+
+      child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+        stdout = (stdout + chunk).slice(-8192);
+        const address = /^Listening on\s+(ws:\/\/127\.0\.0\.1:\d+)(?:\/ws)?\s*$/m.exec(stdout)?.[1];
+        if (address) {
+          clearTimeout(deadline);
+          resolve(address);
+        }
+      });
+      child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+        stderr = (stderr + chunk).slice(-8192);
+      });
+      child.once('error', (error) => {
+        clearTimeout(deadline);
+        reject(error);
+      });
+      child.once('exit', (code, signal) => {
+        clearTimeout(deadline);
+        if (this.stopServer === stop) {
+          this.startup = undefined;
+          this.stopServer = undefined;
+        }
+        if (!this.closing && stderr) console.error(stderr);
+        reject(new Error(`Local Letta server stopped (${code ?? signal ?? 'unknown'}).`));
+      });
+    });
+
+    const options = { url, authToken, requestTimeoutMs: 120_000 };
+    return {
+      options,
+      client: new LettaAgentClient({ backend: 'remote', ...options, pinGlobalAgent: false }),
+    };
+  }
+}

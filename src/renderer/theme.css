@@ -1,0 +1,85 @@
+:root {
+  /* Opaque equivalents of macOS light-appearance surfaces, labels, and fills. */
+  --color-scheme: light;
+  --color-canvas: #ffffff;
+  --color-sidebar: #ffffff;
+  --color-header: #f8f8f9;
+  --color-surface: #ffffff;
+  --color-text: #262626;
+  --color-muted: #616168;
+  --color-border: #dcdce0;
+  --color-border-strong: #e9e9ed;
+  --color-hover: #e7e7eb;
+  --color-error: #b4232a;
+  --color-dialog-backdrop: #0004;
+  --color-provider-logo-background: #ffffff;
+
+  /* AppKit selection blue and toned-down fills for secondary actions. */
+  --color-accent: #0064e1;
+  --color-on-accent: #ffffff;
+  --color-accent-text: #174478;
+  --color-accent-surface: #dceafd;
+  --color-accent-hover: #e6effa;
+  --color-selection: #dceafd;
+  --color-bubble: #edf4fd;
+
+  /* Avatar palette */
+  --avatar-pixel-1: #ff383c;
+  --avatar-pixel-2: #ff8d28;
+  --avatar-pixel-3: #ffcc00;
+  --avatar-pixel-4: #34c759;
+  --avatar-pixel-5: #0088ff;
+
+  /* Type */
+  --font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-family-mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  --font-size-label: 11px;
+  --font-size-small: 12px;
+  --font-size-detail: 13px;
+  --font-size-body: 14px;
+  --font-size-heading: 17px;
+  --font-size-brand: 19px;
+  --font-weight-medium: 600;
+  --font-weight-semibold: 680;
+  --font-weight-bold: 750;
+  --line-height-body: 1.57;
+
+  /* Layout and shape */
+  --rail-width: 60px;
+  --rail-indicator-width: 4px;
+  --rail-indicator-hover-height: 18px;
+  --rail-indicator-duration: 140ms;
+  --rail-activity-cycle: 1.2s;
+  --skeleton-pulse-duration: 1s;
+  --conversation-width: 266px;
+  --compact-rail-width: 52px;
+  --compact-conversation-width: 165px;
+  --header-height: 52px;
+  --window-bar-height: 44px;
+  --window-traffic-inset: 92px;
+  --color-window-close: #ff5f57;
+  --color-window-minimize: #febc2e;
+  --color-window-zoom: #28c840;
+  --conversation-row-height: 48px;
+  --schedule-row-height: 32px;
+  --chat-content-width: 816px;
+  --composer-input-min-height: 48px;
+  --composer-input-max-height: 160px;
+  --subscription-meter-size: 16px;
+  --provider-tile-height: 70px;
+  --provider-tile-gap: 6px;
+  --provider-grid-height: calc(3 * var(--provider-tile-height) + 2 * var(--provider-tile-gap));
+  --provider-dialog-min-height: calc(var(--provider-grid-height) + 12rem);
+  --provider-logo-size: 26px;
+  --message-gap: 21px;
+  --avatar-size: 36px;
+  --avatar-size-small: 29px;
+  --radius-small: 6px;
+  --radius-medium: 8px;
+  --radius-large: 12px;
+  --radius-window: 20px;
+  --shadow-workspace: 0 0 8px #00000014;
+  --radius-avatar: 11px;
+  --avatar-corner-shape: squircle;
+  --radius-round: 50%;
+}
