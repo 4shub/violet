@@ -3,13 +3,19 @@
   --color-scheme: light;
   --color-canvas: #ffffff;
   --color-sidebar: #ffffff;
+  --color-memory-core: #ddd1fb;
+  --color-memory-external: #c7e7f2;
+  --color-memory-skills: #d2eadc;
   --color-header: #f8f8f9;
   --color-surface: #ffffff;
+  --color-context-menu: #ffffffe0;
+  --blur-context-menu: 18px;
   --color-text: #262626;
   --color-muted: #616168;
   --color-border: #dcdce0;
   --color-border-strong: #e9e9ed;
   --color-hover: #e7e7eb;
+  --color-scrollbar-thumb: #85858d;
   --color-error: #b4232a;
   --color-dialog-backdrop: #0004;
   --color-provider-logo-background: #ffffff;
@@ -39,6 +45,7 @@
   --font-size-body: 14px;
   --font-size-heading: 17px;
   --font-size-brand: 19px;
+  --font-weight-regular: 400;
   --font-weight-medium: 600;
   --font-weight-semibold: 680;
   --font-weight-bold: 750;
@@ -46,6 +53,7 @@
 
   /* Layout and shape */
   --rail-width: 60px;
+  --scrollbar-size: 6px;
   --rail-indicator-width: 4px;
   --rail-indicator-hover-height: 18px;
   --rail-indicator-duration: 140ms;
@@ -61,15 +69,25 @@
   --color-window-minimize: #febc2e;
   --color-window-zoom: #28c840;
   --conversation-row-height: 48px;
+  --sidebar-label-inset: 12px;
+  --settings-sidebar-tab-gap: 4px;
+  --memory-map-height: 160px;
+  --memory-history-width: 290px;
+  --agent-page-width: 1024px;
+  --agent-page-header-height: 32px;
   --schedule-row-height: 32px;
+  --action-menu-size: 28px;
   --chat-content-width: 816px;
   --composer-input-min-height: 48px;
   --composer-input-max-height: 160px;
   --subscription-meter-size: 16px;
+  --thinking-shimmer-duration: 1.5s;
   --provider-tile-height: 70px;
   --provider-tile-gap: 6px;
   --provider-grid-height: calc(3 * var(--provider-tile-height) + 2 * var(--provider-tile-gap));
   --provider-dialog-min-height: calc(var(--provider-grid-height) + 12rem);
+  --onboarding-dialog-width: 300px;
+  --onboarding-dialog-height: 350px;
   --provider-logo-size: 26px;
   --message-gap: 21px;
   --avatar-size: 36px;

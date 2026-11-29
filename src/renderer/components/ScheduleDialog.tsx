@@ -11,6 +11,7 @@ function localDateTime(value: string | null | undefined) {
 
 export function ScheduleDialog({
   schedule,
+  defaultTimezone,
   deleting,
   onSave,
   onDelete,
@@ -18,6 +19,7 @@ export function ScheduleDialog({
   onClose,
 }: {
   schedule?: AgentSchedule;
+  defaultTimezone?: string;
   deleting: boolean;
   onSave: (input: ScheduleInput) => Promise<void>;
   onDelete: () => Promise<void>;
@@ -36,7 +38,8 @@ export function ScheduleDialog({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const initialTime = localDateTime(schedule?.scheduledFor);
-  const timezone = schedule?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const timezone =
+    schedule?.timezone ?? defaultTimezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   useEffect(() => {
     if (!dialog.current?.open) dialog.current?.showModal();

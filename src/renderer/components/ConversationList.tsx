@@ -1,8 +1,24 @@
-import { useEffect, useState } from 'react';
-import type { Conversation } from '../../shared/chat';
+import { useEffect, useState, type ReactNode } from 'react';
+import type { Conversation, ConversationAction } from '../../shared/chat';
 import { SelectionList } from './SelectionList';
 
 const relativeTime = new Intl.RelativeTimeFormat();
+
+function PinIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="m10 2 4 4-2 1-2 3v2L4 6h2l3-2 1-2ZM7 9l-4 4" />
+    </svg>
+  );
+}
 
 function lastMessageLabel(timestamp: string | null, now: number) {
   if (!timestamp) return undefined;
@@ -18,10 +34,18 @@ export function ConversationList({
   items,
   selectedId,
   onSelect,
+  onAction,
+  changing,
+  isBusy,
+  children,
 }: {
   items: Conversation[];
   selectedId?: string;
   onSelect: (id: string) => void;
+  onAction: (id: string, action: ConversationAction) => void;
+  changing: boolean;
+  isBusy: (id: string) => boolean;
+  children?: ReactNode;
 }) {
   const [now, setNow] = useState(Date.now);
 
@@ -34,15 +58,21 @@ export function ConversationList({
     ...item,
     lastMessageLabel: lastMessageLabel(item.lastMessageAt, now),
   }));
+  const pinned = rows.filter((row) => row.pinned);
   return (
     <SelectionList
       label="Conversations"
       className="conversation-list"
-      items={rows}
+      sections={[
+        ...(pinned.length ? [{ label: 'Pinned', items: pinned }] : []),
+        { label: 'Recent', items: rows.filter((row) => !row.pinned) },
+      ]}
       selectedId={selectedId}
       onSelect={onSelect}
       getName={(item) => item.title}
-      getDescription={(item) => item.lastMessageLabel ?? 'Never'}
+      getDescription={(item) =>
+        [item.pinned && 'Pinned', item.lastMessageLabel ?? 'Never'].filter(Boolean).join(' · ')
+      }
       renderItem={(item) => (
         <>
           <span className="conversation-title">{item.title}</span>
@@ -55,6 +85,40 @@ export function ConversationList({
           )}
         </>
       )}
-    />
+      renderActions={({ id, title, pinned }) => (
+        <div className="conversation-row-actions">
+          <button
+            type="button"
+            disabled={changing}
+            aria-label={`${pinned ? 'Unpin' : 'Pin'} ${title}`}
+            title={pinned ? 'Unpin conversation' : 'Pin conversation'}
+            onClick={() => onAction(id, pinned ? 'unpin' : 'pin')}
+          >
+            <PinIcon />
+          </button>
+          <button
+            type="button"
+            disabled={changing || isBusy(id)}
+            aria-label={`Archive ${title}`}
+            title={isBusy(id) ? 'Wait for the response to finish' : 'Archive conversation'}
+            onClick={() => onAction(id, 'archive')}
+          >
+            <svg
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.3"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M3 6v7h10V6M2 3h12v3H2zm4 5h4" />
+            </svg>
+          </button>
+        </div>
+      )}
+    >
+      {children}
+    </SelectionList>
   );
 }

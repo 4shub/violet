@@ -13,6 +13,7 @@ const logosById = new Map(
 
 const aliases = new Map([
   ['chatgpt', 'openai'],
+  ['chatgpt-plus-pro', 'openai'],
   ['openai-codex', 'openai'],
   ['cloudflare-ai-gateway', 'cloudflare'],
   ['cloudflare-workers-ai', 'cloudflare'],
@@ -30,9 +31,9 @@ const aliases = new Map([
   ['zai-coding-cn', 'zai'],
 ]);
 
-export function ProviderLogo({ id }: { id: string }) {
-  const baseId = id.replace(/-oauth$/, '');
-  const logo = logosById.get(aliases.get(baseId) ?? baseId);
+export function ProviderLogo({ id }: { id?: string }) {
+  const baseId = id?.replace(/-oauth$/, '');
+  const logo = baseId && logosById.get(aliases.get(baseId) ?? baseId);
   return (
     <span className="provider-icon" aria-hidden="true">
       {logo ? <img src={logo} alt="" /> : <span className="model-symbol" />}

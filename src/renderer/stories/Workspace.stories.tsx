@@ -232,6 +232,14 @@ export const Playground: Story = {
   render: () => <ThemePlayground />,
 };
 export const ActiveConversation: Story = {};
+export const LongConversation: Story = { args: { scenario: 'longChat' } };
+export const ThinkingAndToolCalls: Story = { args: { scenario: 'chatActivity' } };
+export const AgentMemory: Story = {
+  play: async ({ canvas }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: 'Memory' }));
+  },
+};
+export const LoadingMemory: Story = { ...AgentMemory, args: { scenario: 'loadingMemory' } };
 export const AgentSchedules: Story = {
   play: async ({ canvas }) => {
     await userEvent.click(await canvas.findByRole('button', { name: 'Schedules' }));

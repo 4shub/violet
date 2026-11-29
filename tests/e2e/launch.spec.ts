@@ -1,19 +1,24 @@
-import { execFile } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { promisify } from 'node:util';
+import type { LettaCodeSession } from '@letta-ai/letta-agent-sdk';
 import { _electron as electron, expect, test as base } from '@playwright/test';
+import type { BrowserWindow, OpenDialogOptions } from 'electron';
+import { channels } from '../../src/shared/chat';
 
-const runFile = promisify(execFile);
 const model = 'violet-fixture:latest';
+const providerModel = 'violet-provider-fixture';
 
 const test = base.extend<{ profile: string }>({
   // eslint-disable-next-line no-empty-pattern -- Playwright requires destructured fixture dependencies.
   profile: async ({}, use) => {
     const profile = await mkdtemp(join(tmpdir(), 'violet-e2e-'));
     try {
+      await writeFile(
+        join(profile, 'cloud-account.json'),
+        JSON.stringify({ connectionType: 'Local' }),
+      );
       await use(profile);
     } finally {
       await rm(profile, { recursive: true, force: true, maxRetries: 6, retryDelay: 250 });
@@ -51,8 +56,111 @@ function launch(profile: string, env = profileEnv(profile)) {
   });
 }
 
+test('completes first-launch onboarding and remembers the Local choice', async ({ profile }) => {
+  await rm(join(profile, 'cloud-account.json'));
+  const desktop = await launch(profile);
+  try {
+    const window = await desktop.firstWindow();
+    const welcome = window.getByRole('dialog', { name: 'Welcome to Violet' });
+    await expect(welcome.getByText('Violet is an open-source client for Letta.')).toBeVisible();
+    await expect
+      .poll(() => welcome.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth))
+      .toBeGreaterThan(0);
+    await expect(welcome).toHaveCSS('width', '300px');
+    await expect(welcome).toHaveCSS('height', '350px');
+    const bounds = await welcome.boundingBox();
+    const viewport = await window.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    expect(bounds!.x + bounds!.width / 2).toBeCloseTo(viewport.width / 2, 0);
+    expect(bounds!.y + bounds!.height / 2).toBeCloseTo(viewport.height / 2, 0);
+    const continueButton = welcome.getByRole('button', { name: 'Continue' });
+    const footer = await continueButton.boundingBox();
+    const form = await welcome.locator('form').boundingBox();
+    expect(footer!.width).toBeCloseTo(form!.width);
+    expect(footer!.y + footer!.height).toBeCloseTo(form!.y + form!.height);
+    await continueButton.click();
+    const setup = window.getByRole('dialog', { name: 'How do you use Letta?' });
+    await setup.getByRole('button', { name: 'Back to welcome' }).click();
+    await expect(continueButton).toBeFocused();
+    await continueButton.click();
+    const selector = setup.getByRole('radiogroup');
+    const selectorBounds = await selector.boundingBox();
+    expect(selectorBounds!.width).toBeCloseTo(form!.width);
+    const key = setup.getByLabel('Letta API Key', { exact: true });
+    await expect(key).toBeHidden();
+    for (const mode of ['Cloud', 'Both']) {
+      await setup.getByRole('radio', { name: mode, exact: true }).click();
+      await expect(key).toBeVisible();
+      await expect(key).toHaveAttribute('required', '');
+      await setup.getByRole('button', { name: 'Continue' }).click();
+      await expect(key).toBeFocused();
+      await expect(key).toHaveCSS('outline-style', 'solid');
+      await expect(key).toHaveCSS('outline-offset', '-2px');
+      await expect(setup.getByRole('button', { name: 'Continue' })).toBeInViewport();
+      expect(await selector.boundingBox()).toEqual(selectorBounds);
+      expect(await setup.getByRole('button', { name: 'Continue' }).boundingBox()).toEqual(footer);
+    }
+    await setup.getByRole('radio', { name: 'Local', exact: true }).click();
+    await setup.getByRole('button', { name: 'Continue' }).click();
+    await expect(setup).toBeHidden();
+    await expect(window.getByText('No local agents yet')).toBeVisible({ timeout: 20_000 });
+    await window.reload();
+    await expect(window.getByText('No local agents yet')).toBeVisible({ timeout: 20_000 });
+    await expect(welcome).toHaveCount(0);
+  } finally {
+    await desktop.close();
+  }
+});
+
+test('validates a key before completing Cloud onboarding', async ({ profile }) => {
+  const settingsFile = join(profile, 'cloud-account.json');
+  await rm(settingsFile);
+  const desktop = await launch(profile);
+  try {
+    await desktop.evaluate(({ safeStorage }) => {
+      safeStorage.isAsyncEncryptionAvailable = () => Promise.resolve(true);
+      safeStorage.encryptStringAsync = () => Promise.resolve(Buffer.from('encrypted-fixture'));
+      safeStorage.decryptStringAsync = () =>
+        Promise.resolve({ result: 'violet-onboarding-key', shouldReEncrypt: false });
+      const fetchOther = globalThis.fetch;
+      globalThis.fetch = async (input, init) => {
+        const request = new Request(input, init);
+        if (new URL(request.url).origin !== 'https://api.letta.com') return fetchOther(input, init);
+        if (request.headers.get('authorization') !== 'Bearer violet-onboarding-key') {
+          return Response.json({ detail: 'Invalid API key' }, { status: 401 });
+        }
+        return Response.json([]);
+      };
+    });
+    const window = await desktop.firstWindow();
+    await window
+      .getByRole('dialog', { name: 'Welcome to Violet' })
+      .getByRole('button', { name: 'Continue' })
+      .click();
+    const setup = window.getByRole('dialog', { name: 'How do you use Letta?' });
+    await setup.getByRole('radio', { name: 'Both', exact: true }).click();
+    const key = setup.getByLabel('Letta API Key', { exact: true });
+    await key.fill('violet-invalid-key');
+    await setup.getByRole('button', { name: 'Continue' }).click();
+    await expect(setup.getByRole('alert')).toContainText('rejected this API key');
+    await expect(readFile(settingsFile, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+    await key.fill('violet-onboarding-key');
+    await setup.getByRole('button', { name: 'Continue' }).click();
+    await expect(setup).toBeHidden();
+    await expect(window.getByText('No cloud agents yet')).toBeVisible();
+    const stored = await readFile(settingsFile, 'utf8');
+    expect(JSON.parse(stored)).toMatchObject({
+      connectionType: 'Both',
+      preferredEnvironment: 'cloud',
+    });
+    expect(stored).not.toContain('violet-onboarding-key');
+  } finally {
+    await desktop.close();
+  }
+});
+
 test('starts bundled Letta with an isolated renderer and a fresh profile', async ({ profile }) => {
   const desktop = await launch(profile);
+  let selectedDirectory: string;
   try {
     const window = await desktop.firstWindow();
     await expect(window.getByRole('heading', { name: 'Chats' })).toBeVisible();
@@ -80,6 +188,821 @@ test('starts bundled Letta with an isolated renderer and a fresh profile', async
     const juniper = window.getByRole('button', { name: 'Juniper', exact: true });
     await expect(juniper).toHaveAttribute('aria-pressed', 'true');
     await expect(juniper.locator('.avatar-art svg')).toBeVisible();
+    const agentTooltip = window.getByRole('tooltip', { name: 'Juniper', exact: true });
+    await juniper.hover();
+    expect(await agentTooltip.isVisible()).toBe(true);
+    await addAgent.hover();
+    await expect(agentTooltip).toBeHidden();
+    await addAgent.focus();
+    await window.keyboard.press('Shift+Tab');
+    await expect(juniper).toBeFocused();
+    await expect(agentTooltip).toBeVisible();
+    await window.keyboard.press('Escape');
+    await expect(agentTooltip).toBeHidden();
+
+    selectedDirectory = await desktop.evaluate(({ app, dialog }) => {
+      const folder = app.getPath('userData');
+      dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [folder] });
+      return process.getBuiltinModule('node:fs').realpathSync(folder);
+    });
+    await window.getByRole('button', { name: 'New Chat', exact: true }).click();
+    const folderPicker = window.getByRole('button', { name: /^Change working directory/ });
+    await expect(folderPicker).toBeVisible();
+    await expect(window.getByRole('button', { name: /^Execution environment:/ })).toHaveCount(0);
+    await folderPicker.click();
+    await expect(folderPicker).toHaveAccessibleName(
+      `Change working directory: ${selectedDirectory}`,
+    );
+  } finally {
+    await desktop.close();
+  }
+
+  const reopened = await launch(profile);
+  try {
+    const window = await reopened.firstWindow();
+    await window.getByRole('button', { name: 'Juniper', exact: true }).click();
+    await window.getByRole('button', { name: 'New Chat', exact: true }).click();
+    await expect(
+      window.getByRole('button', { name: `Change working directory: ${selectedDirectory}` }),
+    ).toBeVisible();
+  } finally {
+    await reopened.close();
+  }
+});
+
+test('prompts for a Cloud key, validates it, and opens the Cloud workspace', async ({
+  profile,
+}) => {
+  const desktop = await launch(profile);
+  try {
+    const { home, directory } = await desktop.evaluate(
+      ({ app, dialog, nativeImage, safeStorage }) => {
+        const agentId = 'agent-a3427b23-82d0-4e58-a231-a42381911210';
+        const conversationId = 'conv-e3427b23-82d0-4e58-a231-a42381911212';
+        const olderConversationId = 'conv-e3427b23-82d0-4e58-a231-a42381911213';
+        const questionRequest = {
+          type: 'ask_user_question',
+          version: 2,
+          toolCallId: 'question-fixture',
+          questions: [
+            {
+              question: 'Which language should I use?',
+              header: 'Language',
+              options: [
+                { label: 'TypeScript', description: 'Use the existing tooling.' },
+                { label: 'Python', description: 'Use Python tooling.' },
+              ],
+            },
+            {
+              question: 'What should I include?',
+              header: 'Scope',
+              multiSelect: true,
+              options: [
+                { label: 'Tests', description: 'Verify behavior.' },
+                { label: 'Docs', description: 'Explain usage.' },
+              ],
+            },
+          ],
+        };
+        let asked = false;
+        let answerNotification = '';
+        let juniperFavorite = true;
+        let olderFavorite = true;
+        let pinned = true;
+        const fs = process.getBuiltinModule('node:fs');
+        const path = process.getBuiltinModule('node:path');
+        const home = app.getPath('home');
+        const folder = path.join(
+          app.getPath('userData'),
+          'cloud-composer-fixture',
+          'working-directory',
+        );
+        fs.mkdirSync(folder, { recursive: true });
+        const directory = fs.realpathSync(folder);
+        let openCount = 0;
+        dialog.showOpenDialog = (
+          parentOrOptions: BrowserWindow | OpenDialogOptions,
+          options?: OpenDialogOptions,
+        ) => {
+          const settings = options ?? parentOrOptions;
+          const defaultPath = openCount === 0 ? home : directory;
+          if (
+            !('properties' in settings) ||
+            !settings.properties?.includes('openDirectory') ||
+            settings.defaultPath !== defaultPath
+          ) {
+            throw new Error('Violet did not open the folder picker at the current directory.');
+          }
+          return Promise.resolve(
+            openCount++ === 0
+              ? { canceled: false, filePaths: [folder] }
+              : { canceled: true, filePaths: [] },
+          );
+        };
+        // Keep the packaged test independent of the desktop keychain and its permission prompts.
+        safeStorage.isAsyncEncryptionAvailable = () => Promise.resolve(true);
+        safeStorage.encryptStringAsync = () => Promise.resolve(Buffer.from('encrypted-fixture'));
+        safeStorage.decryptStringAsync = () =>
+          Promise.resolve({ result: 'violet-cloud-fixture-key', shouldReEncrypt: false });
+        const fetchOther = globalThis.fetch;
+        globalThis.fetch = async (input, init) => {
+          const request = new Request(input, init);
+          const url = new URL(request.url);
+          if (url.origin !== 'https://api.letta.com') return fetchOther(input, init);
+          if (request.headers.get('authorization') !== 'Bearer violet-cloud-fixture-key') {
+            return Response.json({ detail: 'Invalid API key' }, { status: 401 });
+          }
+          switch (url.pathname.replace(/\/$/, '')) {
+            case '/v1/agents':
+              return Response.json([
+                { id: 'agent-cloud-recent', name: 'Cloud Recent' },
+                { id: agentId, name: 'Cloud Juniper', model: 'fixture/cloud' },
+                ...(!olderFavorite
+                  ? [{ id: 'agent-cloud-older', name: 'Cloud Older Favorite' }]
+                  : []),
+              ]);
+            case '/v1/agents/favorites':
+              return Response.json([
+                ...(juniperFavorite
+                  ? [{ id: agentId, name: 'Cloud Juniper', is_favorited: true }]
+                  : []),
+                ...(olderFavorite
+                  ? [{ id: 'agent-cloud-older', name: 'Cloud Older Favorite', is_favorited: true }]
+                  : []),
+              ]);
+            case `/v1/agents/${agentId}/profile-picture`:
+              return Response.json({
+                data_url: nativeImage
+                  .createFromBitmap(Buffer.from([0, 0, 255, 255]), { width: 1, height: 1 })
+                  .toDataURL()
+                  .replace('image/png', 'application/octet-stream'),
+                commit_sha: null,
+              });
+            case `/v1/agents/${agentId}/favorite`:
+              if (request.method !== 'PUT' && request.method !== 'DELETE') {
+                return new Response(null, { status: 405 });
+              }
+              juniperFavorite = request.method === 'PUT';
+              return new Response(null, { status: 204 });
+            case '/v1/agents/agent-cloud-older/favorite':
+              olderFavorite = request.method === 'PUT';
+              return new Response(null, { status: 204 });
+            case '/v1/conversations':
+              if (url.searchParams.get('is_pinned') === 'true') {
+                if (Number(url.searchParams.get('limit')) > 100)
+                  return Response.json({ message: 'Limit must be at most 100.' }, { status: 400 });
+                return Response.json([
+                  {
+                    id: olderConversationId,
+                    agent_id: agentId,
+                    summary: 'Older Cloud pin',
+                    is_pinned: true,
+                  },
+                ]);
+              }
+              return Response.json([
+                {
+                  id: conversationId,
+                  agent_id: agentId,
+                  summary: 'Cloud history',
+                  is_pinned: pinned,
+                },
+              ]);
+            case `/v1/conversations/${conversationId}`:
+              if (request.method === 'PATCH') {
+                const body = (await request.json()) as { is_pinned: boolean };
+                pinned = body.is_pinned;
+              }
+              return Response.json({
+                id: conversationId,
+                agent_id: agentId,
+                summary: 'Cloud history',
+                is_pinned: pinned,
+              });
+            case `/v1/conversations/${olderConversationId}`:
+              return Response.json({
+                id: olderConversationId,
+                agent_id: agentId,
+                summary: 'Older Cloud pin',
+                is_pinned: true,
+              });
+            case `/v1/agents/${agentId}/memory-files`:
+              return Response.json({
+                memfs_enabled: true,
+                entries: [
+                  { relative_path: 'persona.md', content: 'Cloud memory fixture', size: 20 },
+                ],
+              });
+            case `/v1/agents/${agentId}/memory-files/history`:
+              return Response.json({
+                commits: [
+                  {
+                    sha: '12345678',
+                    message: 'Update Cloud memory',
+                    timestamp: '2026-01-01T00:00:00Z',
+                    author_name: null,
+                  },
+                  ...Array.from({ length: 24 }, (_, index) => ({
+                    sha: (index + 16).toString(16).padEnd(8, '0'),
+                    message: `Earlier memory update ${index + 1}`,
+                    timestamp: '2025-12-31T00:00:00Z',
+                    author_name: null,
+                  })),
+                ],
+              });
+            case `/v1/agents/${agentId}/schedule`:
+              return Response.json({
+                has_next_page: false,
+                scheduled_messages: [
+                  {
+                    id: 'scheduled-cloud-fixture',
+                    name: 'Cloud check-in',
+                    status: 'active',
+                    schedule: { type: 'recurring', cron_expression: '0 9 * * *' },
+                    next_scheduled_time: '2099-01-01T09:00:00Z',
+                    message: { messages: [{ role: 'user', content: 'Cloud schedule fixture' }] },
+                  },
+                ],
+              });
+            case `/v1/conversations/${conversationId}/messages`:
+              return Response.json([
+                ...(answerNotification
+                  ? [
+                      {
+                        id: 'saved-question-answer',
+                        message_type: 'user_message',
+                        content: answerNotification,
+                        date: '2026-01-01T00:00:03Z',
+                      },
+                    ]
+                  : []),
+                ...(asked
+                  ? [
+                      {
+                        id: 'saved-question-result',
+                        message_type: 'tool_return_message',
+                        tool_call_id: questionRequest.toolCallId,
+                        tool_return: JSON.stringify(questionRequest),
+                        status: 'success',
+                        date: '2026-01-01T00:00:02Z',
+                      },
+                      {
+                        id: 'saved-question-call',
+                        message_type: 'tool_call_message',
+                        tool_call: {
+                          tool_call_id: questionRequest.toolCallId,
+                          name: 'AskUserQuestion',
+                          arguments: JSON.stringify({ questions: questionRequest.questions }),
+                        },
+                        date: '2026-01-01T00:00:01Z',
+                      },
+                    ]
+                  : []),
+                {
+                  id: 'message-fixture',
+                  message_type: 'assistant_message',
+                  content:
+                    'This message came from the Cloud workspace.\n\n**Markdown fixture**\n\n[Reference](https://example.com/reference)',
+                  date: '2026-01-01T00:00:00Z',
+                },
+                {
+                  id: 'saved-tool-result',
+                  message_type: 'tool_return_message',
+                  tool_call_id: 'saved-tool',
+                  tool_return: 'Document not found.',
+                  status: 'error',
+                  date: '2025-12-31T23:59:59.100Z',
+                },
+                {
+                  id: 'saved-tool-call',
+                  message_type: 'tool_call_message',
+                  tool_call: { tool_call_id: 'saved-tool', name: 'get_document', arguments: '{}' },
+                  date: '2025-12-31T23:59:58.600Z',
+                },
+                {
+                  id: 'saved-thinking',
+                  message_type: 'reasoning_message',
+                  reasoning: 'Look up the document.',
+                  date: '2025-12-31T23:59:58.300Z',
+                },
+              ]);
+            case '/v1/models':
+              return Response.json([{ handle: 'fixture/cloud', display_name: 'Cloud model' }]);
+            default:
+              return Response.json({ detail: 'Unexpected fixture request' }, { status: 404 });
+          }
+        };
+        const { createRequire } = process.getBuiltinModule('node:module');
+        const load = createRequire(`${app.getAppPath()}/package.json`);
+        const { LettaAgentClient } = load(
+          '@letta-ai/letta-agent-sdk',
+        ) as typeof import('@letta-ai/letta-agent-sdk');
+        const { parseAskUserQuestionNotif } = load(
+          '@letta-ai/letta-code/ask-user-question',
+        ) as typeof import('@letta-ai/letta-code/ask-user-question');
+        LettaAgentClient.prototype.resumeSession = function (id, options) {
+          if (id !== conversationId) throw new Error('Unexpected conversation for Cloud fixture.');
+          const backend = this.backend;
+          let askQuestion = false;
+          let computerReply: string | undefined;
+          let finish = () => {};
+          const promise = new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+          return {
+            async send(message: string) {
+              const approval = await options?.canUseTool?.('search_notes', { query: 'meeting' });
+              if (message === 'Run on this device' || message === 'Run in the selected directory') {
+                const fromHome = message === 'Run on this device';
+                if (
+                  options?.permissionMode !== 'standard' ||
+                  approval?.behavior !== 'deny' ||
+                  backend !== 'remote' ||
+                  options.cwd !== (fromHome ? home : directory)
+                ) {
+                  throw new Error(
+                    `Expected ${fromHome ? home : directory}, received ${options?.cwd} (${backend}, ${options?.permissionMode}, ${approval?.behavior}).`,
+                  );
+                }
+                computerReply = fromHome
+                  ? 'Running on this device.'
+                  : 'Running in the selected directory.';
+                return;
+              }
+              if (
+                backend !== 'cloud' ||
+                options?.cwd !== undefined ||
+                options?.permissionMode !== 'unrestricted' ||
+                approval?.behavior !== 'allow'
+              ) {
+                throw new Error('Expected Violet to auto-approve the tool call.');
+              }
+              if (message === 'Ask me a question') askQuestion = true;
+              if (message.startsWith('<task-notification>')) {
+                const [response] = parseAskUserQuestionNotif(message);
+                if (
+                  response?.toolCallId !== questionRequest.toolCallId ||
+                  response.answers?.['Which language should I use?'] !== 'TypeScript' ||
+                  response.answers['What should I include?'] !== 'Tests, Docs, Examples'
+                ) {
+                  throw new Error('Violet did not submit the selected answers.');
+                }
+                answerNotification = message;
+                computerReply = 'Thanks for the answers.';
+              }
+            },
+            async *stream() {
+              if (askQuestion) {
+                yield {
+                  type: 'tool_call',
+                  toolName: 'AskUserQuestion',
+                  toolCallId: questionRequest.toolCallId,
+                  toolInput: { questions: questionRequest.questions },
+                  uuid: 'live-question',
+                };
+                yield {
+                  type: 'tool_result',
+                  toolCallId: questionRequest.toolCallId,
+                  content: JSON.stringify(questionRequest),
+                  isError: false,
+                  uuid: 'live-question-result',
+                };
+                asked = true;
+                return;
+              }
+              if (computerReply) {
+                yield { type: 'assistant', content: computerReply, uuid: 'fixture-computer-turn' };
+                return;
+              }
+              yield { type: 'reasoning', content: 'Search the notes.', uuid: 'live-thinking' };
+              yield {
+                type: 'tool_call',
+                toolName: 'search_notes',
+                toolCallId: 'live-tool',
+                toolInput: { query: 'meeting' },
+                uuid: 'live-tool-call',
+              };
+              yield {
+                type: 'tool_result',
+                toolCallId: 'live-tool',
+                content: 'Found one note.',
+                isError: false,
+                uuid: 'live-tool-result',
+              };
+              yield {
+                type: 'assistant',
+                content: 'Streaming from the cloud fixture.',
+                uuid: 'fixture-turn',
+              };
+              await promise;
+            },
+            abort: finish,
+            close: finish,
+          } as unknown as LettaCodeSession;
+        };
+        return { home, directory };
+      },
+    );
+
+    const window = await desktop.firstWindow();
+    const toolbar = window.getByRole('banner', { name: 'Window toolbar' });
+    const environment = window.getByRole('group', { name: 'Agent environment' });
+    await toolbar.getByRole('button', { name: 'Local', exact: true }).click();
+    await environment.getByRole('button', { name: 'Configure Letta Settings' }).click();
+    await window.getByRole('radio', { name: 'Both', exact: true }).click();
+    const dialog = window.getByRole('dialog', { name: 'Add Letta API Key' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(dialog).toBeHidden();
+
+    await toolbar.getByRole('button', { name: 'Local', exact: true }).click();
+    await environment.getByRole('button', { name: /Agents hosted on Letta Cloud/ }).click();
+    const key = dialog.getByLabel('Letta API Key', { exact: true });
+    const save = dialog.getByRole('button', { name: 'Save', exact: true });
+    await key.fill('violet-invalid-fixture-key');
+    await save.click();
+    await expect(dialog.getByRole('alert')).toContainText('rejected this API key');
+    await key.fill('violet-cloud-fixture-key');
+    await save.click();
+    await expect(dialog).toBeHidden();
+    await expect(toolbar.getByRole('button', { name: 'Cloud', exact: true })).toBeVisible();
+    await expect(window.getByRole('button', { name: 'Cloud Juniper', exact: true })).toBeVisible();
+    const cloudAgents = window.getByRole('navigation', { name: 'Agents' });
+    const showOtherAgents = cloudAgents.getByRole('button', { name: 'Show other agents' });
+    const hideOtherAgents = cloudAgents.getByRole('button', { name: 'Hide other agents' });
+    const recentAgent = cloudAgents.getByRole('button', { name: 'Cloud Recent', exact: true });
+    await expect(recentAgent).toHaveCount(0);
+    await expect(showOtherAgents).toHaveAttribute('aria-expanded', 'false');
+    await showOtherAgents.click();
+    await expect(hideOtherAgents).toHaveAttribute('aria-expanded', 'true');
+    await expect(
+      cloudAgents.getByRole('button', { name: 'Cloud Juniper', exact: true }).locator('img'),
+    ).toHaveJSProperty('naturalWidth', 1);
+    await expect(
+      cloudAgents
+        .getByRole('button', { name: 'Cloud Recent', exact: true })
+        .locator('.avatar-art svg'),
+    ).toBeVisible();
+    await expect(cloudAgents.getByRole('button').nth(0)).toHaveAccessibleName('Cloud Juniper');
+    await expect(cloudAgents.getByRole('button').nth(1)).toHaveAccessibleName(
+      'Cloud Older Favorite',
+    );
+    await hideOtherAgents.click();
+    await expect(recentAgent).toHaveCount(0);
+    await showOtherAgents.click();
+    await expect(recentAgent).toBeVisible();
+    const pinnedChats = window.getByRole('list', { name: 'Pinned' });
+    await expect(
+      pinnedChats.getByRole('button', { name: 'Cloud history', exact: true }),
+    ).toBeVisible();
+    await expect(
+      pinnedChats.getByRole('button', { name: 'Older Cloud pin', exact: true }),
+    ).toBeVisible();
+    await window.getByRole('button', { name: 'Schedules', exact: true }).click();
+    await expect(window.getByRole('button', { name: 'Cloud check-in', exact: true })).toBeVisible();
+    await window.getByRole('button', { name: 'Memory', exact: true }).click();
+    const memory = window.getByRole('main', { name: 'Memory', exact: true });
+    const history = memory.getByRole('region', { name: 'Memory History' });
+    const historyHeading = history.getByRole('heading', { name: 'Memory History' });
+    const commits = history.getByRole('group', { name: 'Memory commits' });
+    const persona = memory.getByRole('button', { name: /persona\.md/ });
+    await expect(historyHeading).toBeVisible();
+    await persona.hover();
+    const memoryTooltip = window.getByRole('tooltip', { name: 'persona.md', exact: true });
+    await expect(memoryTooltip).toBeVisible();
+    await historyHeading.hover();
+    await expect(memoryTooltip).toBeHidden();
+    await expect(commits.getByText('Update Cloud memory')).toBeVisible();
+    const [pageBox, historyBox, headingBox] = await Promise.all(
+      [memory, history, historyHeading].map((element) => element.boundingBox()),
+    );
+    expect(historyBox!.height).toBeGreaterThanOrEqual(400);
+    expect(pageBox!.y + pageBox!.height - historyBox!.y - historyBox!.height).toBeLessThan(30);
+    await commits.evaluate((element) => element.scrollTo(0, 150));
+    await expect(commits).toHaveJSProperty('scrollTop', 150);
+    expect((await historyHeading.boundingBox())!.y).toBeCloseTo(headingBox!.y);
+    const pinnedHistory = pinnedChats.getByRole('button', { name: 'Cloud history', exact: true });
+    await pinnedHistory.click();
+    await pinnedHistory.hover();
+    await window.getByRole('button', { name: 'Unpin Cloud history', exact: true }).click();
+    const recentHistory = window
+      .getByRole('list', { name: 'Recent' })
+      .getByRole('button', { name: 'Cloud history', exact: true });
+    await expect(recentHistory).toBeVisible();
+    await recentHistory.hover();
+    await window.getByRole('button', { name: 'Pin Cloud history', exact: true }).click();
+    await expect(pinnedHistory).toBeVisible();
+    await expect(window.getByText('This message came from the Cloud workspace.')).toBeVisible();
+    const transcript = window.locator('.transcript');
+    await expect(transcript.locator('strong').getByText('Markdown fixture')).toBeVisible();
+    await expect(transcript.getByRole('link', { name: 'Reference' })).toHaveAttribute(
+      'href',
+      'https://example.com/reference',
+    );
+    await transcript.getByText('Thought for 1 second', { exact: true }).click();
+    await expect(transcript.getByText('Look up the document.')).toBeVisible();
+    const savedWork = transcript.locator('.message-activity').filter({ hasText: 'get_document' });
+    const savedTool = savedWork.locator('.tool-call');
+    await expect(savedTool).toBeHidden();
+    await savedWork.getByText('Worked for 1 second', { exact: true }).click();
+    await savedTool.locator('summary').click();
+    await expect(savedTool.getByText('Failed', { exact: true })).toBeVisible();
+    await expect(savedTool.getByText('Document not found.')).toBeVisible();
+    expect(await readFile(join(profile, 'cloud-account.json'), 'utf8')).not.toContain(
+      'violet-cloud-fixture-key',
+    );
+
+    const composer = window.getByRole('textbox', { name: 'Message Cloud Juniper' });
+    const sendMessage = window.getByRole('button', { name: 'Send message' });
+    const executionEnvironments = window.getByRole('group', { name: 'Execution environments' });
+    const thisDevice = window.getByRole('button', { name: 'Execution environment: This device' });
+    await expect(thisDevice).toBeVisible();
+    await thisDevice.hover();
+    const deviceTooltip = window.getByRole('tooltip', { name: 'This device', exact: true });
+    await expect(deviceTooltip).toBeVisible();
+    await expect(thisDevice).toHaveText('');
+    const directoryButton = window.getByRole('button', { name: /^Change working directory:/ });
+    await expect(directoryButton).toHaveAccessibleName(`Change working directory: ${home}`);
+    const attachmentButton = window.getByRole('button', { name: 'Add image or file' });
+    await attachmentButton.hover();
+    await expect(deviceTooltip).toBeHidden();
+    const [attachmentIcon, computerIcon, folderIcon] = await Promise.all(
+      [attachmentButton, thisDevice, directoryButton].map((button) =>
+        button.locator('svg').boundingBox(),
+      ),
+    );
+    expect(computerIcon!.y).toBeCloseTo(attachmentIcon!.y);
+    expect(folderIcon!.y).toBeCloseTo(attachmentIcon!.y);
+    expect(computerIcon!.x - attachmentIcon!.x).toBeCloseTo(folderIcon!.x - computerIcon!.x);
+    await composer.fill('Run on this device');
+    await sendMessage.click();
+    await expect(window.getByText('Running on this device.')).toBeVisible({ timeout: 20_000 });
+    await thisDevice.click();
+    await expect(executionEnvironments.getByRole('button')).toHaveText(['This device', 'Cloud']);
+    await expect(
+      executionEnvironments.getByRole('button', { name: 'This device' }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    await executionEnvironments.getByRole('button', { name: 'Cloud', exact: true }).click();
+    await expect(executionEnvironments).toBeHidden();
+    await expect(directoryButton).toBeHidden();
+    const cloud = window.getByRole('button', { name: 'Execution environment: Cloud' });
+    await attachmentButton.hover();
+    await expect(attachmentButton.and(window.locator('button:hover'))).toBeVisible();
+    await cloud.hover();
+    const cloudTooltip = window.getByRole('tooltip', { name: 'Cloud', exact: true });
+    await expect(cloudTooltip).toBeVisible();
+    await cloud.click();
+    await expect(cloudTooltip).toBeHidden();
+    await executionEnvironments.getByRole('button', { name: 'This device' }).click();
+    await directoryButton.click();
+    await expect(directoryButton).toHaveAccessibleName(`Change working directory: ${directory}`);
+    await expect(directoryButton).toBeEnabled();
+    const directoryTooltip = window.getByRole('tooltip', { name: /….*working-directory$/ });
+    await attachmentButton.hover();
+    await directoryButton.hover();
+    await expect(directoryTooltip).toBeVisible();
+    await window.keyboard.press('Escape');
+    await expect(directoryTooltip).toBeHidden();
+    await directoryButton.click();
+    await expect(directoryButton).toHaveAccessibleName(`Change working directory: ${directory}`);
+    await composer.fill('Run in the selected directory');
+    await sendMessage.click();
+    await expect(window.getByText('Running in the selected directory.')).toBeVisible();
+    await thisDevice.click();
+    await executionEnvironments.getByRole('button', { name: 'Cloud', exact: true }).click();
+    await composer.fill('Test cloud streaming');
+    await sendMessage.click();
+    await expect(window.getByText('Streaming from the cloud fixture.')).toBeVisible();
+    await expect(window.getByRole('button', { name: 'Stop response' })).toBeVisible();
+    await expect(transcript.getByRole('status').filter({ hasText: 'Thinking…' })).toHaveCount(0);
+    const liveThinking = transcript.locator('details').filter({ hasText: 'Search the notes.' });
+    await liveThinking.locator('summary').click();
+    await expect(liveThinking.getByText('Search the notes.')).toBeVisible();
+    const liveWork = transcript.locator('.message-activity').filter({ hasText: 'search_notes' });
+    const liveTool = liveWork.locator('.tool-call');
+    await expect(liveTool).toBeHidden();
+    await liveWork.getByText(/^Worked for /).click();
+    await expect(liveTool.getByText('Completed', { exact: true })).toBeVisible();
+    await expect(liveTool.locator('summary')).toHaveCount(1);
+    await liveTool.locator('summary').click();
+    await expect(liveTool.getByText('"query": "meeting"', { exact: false })).toBeVisible();
+    await expect(liveTool.getByText('Found one note.')).toBeVisible();
+    const stop = window.getByRole('button', { name: 'Stop response' });
+    await stop.click();
+    await expect(stop).toHaveCount(0);
+
+    await composer.fill('Ask me a question');
+    await sendMessage.click();
+    const language = transcript.getByRole('group', { name: 'Which language should I use?' });
+    const scope = transcript.getByRole('group', { name: 'What should I include?' });
+    const submitAnswers = transcript.getByRole('button', { name: 'Submit answers' });
+    await expect(language).toBeVisible();
+    await expect(submitAnswers).toBeDisabled();
+    await language.getByRole('radio', { name: /^TypeScript/ }).check();
+    await scope.getByRole('checkbox', { name: /^Tests/ }).check();
+    await scope.getByRole('checkbox', { name: /^Docs/ }).check();
+    await scope.getByRole('checkbox', { name: 'Other' }).check();
+    await expect(submitAnswers).toBeDisabled();
+    await scope.getByRole('textbox').fill('Examples');
+    await submitAnswers.click();
+    await expect(scope.getByText('Tests, Docs, Examples')).toBeVisible();
+    await expect(transcript.getByText('Thanks for the answers.')).toBeVisible();
+    await expect(submitAnswers).toHaveCount(0);
+    await expect(transcript.getByText(/<task-notification>/)).toHaveCount(0);
+
+    const juniper = cloudAgents.getByRole('button', { name: 'Cloud Juniper', exact: true });
+    await juniper.click({ button: 'right' });
+    const actions = window.getByRole('menu', { name: 'Actions for Cloud Juniper' });
+    await expect(actions).toHaveCSS('backdrop-filter', 'blur(18px)');
+    await actions.getByRole('menuitem', { name: 'Unfavorite', exact: true }).click();
+    await expect(cloudAgents.getByRole('button').first()).toHaveAccessibleName(
+      'Cloud Older Favorite',
+    );
+    await expect(juniper).toHaveAttribute('aria-pressed', 'true');
+
+    await toolbar.getByRole('button', { name: 'Cloud', exact: true }).click();
+    await environment.getByRole('button', { name: /Self-hosted Letta agents/ }).click();
+    await expect(window.getByText('No local agents yet')).toBeVisible({ timeout: 20_000 });
+    await window.reload();
+    await expect(toolbar.getByRole('button', { name: 'Local', exact: true })).toBeVisible();
+    await expect(window.getByText('No local agents yet')).toBeVisible({ timeout: 20_000 });
+    await expect(window.getByRole('button', { name: 'Cloud Juniper', exact: true })).toHaveCount(0);
+    await toolbar.getByRole('button', { name: 'Local', exact: true }).click();
+    await environment.getByRole('button', { name: /Agents hosted on Letta Cloud/ }).click();
+    await expect(toolbar.getByRole('button', { name: 'Cloud', exact: true })).toBeVisible();
+    await window.reload();
+    await expect(toolbar.getByRole('button', { name: 'Cloud', exact: true })).toBeVisible();
+    await expect(cloudAgents.getByRole('button').first()).toHaveAccessibleName(
+      'Cloud Older Favorite',
+    );
+    await showOtherAgents.click();
+    await juniper.press('Shift+F10');
+    await actions.getByRole('menuitem', { name: 'Favorite', exact: true }).click();
+    await expect(cloudAgents.getByRole('button').nth(1)).toHaveAccessibleName('Cloud Juniper');
+    await juniper.click({ button: 'right' });
+    await expect(actions.getByRole('menuitem', { name: 'Unfavorite', exact: true })).toBeVisible();
+    await window.keyboard.press('Escape');
+    await expect(actions).toBeHidden();
+    await hideOtherAgents.click();
+    await juniper.click({ button: 'right' });
+    await actions.getByRole('menuitem', { name: 'Unfavorite', exact: true }).click();
+    const older = cloudAgents.getByRole('button', { name: 'Cloud Older Favorite', exact: true });
+    await older.click({ button: 'right' });
+    await window
+      .getByRole('menu', { name: 'Actions for Cloud Older Favorite' })
+      .getByRole('menuitem', { name: 'Unfavorite', exact: true })
+      .click();
+    await expect(recentAgent).toBeVisible();
+    await expect(juniper).toBeVisible();
+    await expect(older).toBeVisible();
+    await expect(showOtherAgents.or(hideOtherAgents)).toHaveCount(0);
+    await window.getByRole('button', { name: 'Settings', exact: true }).click();
+    const cloudSettings = window.getByRole('tabpanel', { name: 'Models', exact: true });
+    const configureModels = cloudSettings.getByRole('link', { name: 'Configure models' });
+    await expect(configureModels).toHaveAttribute(
+      'href',
+      'https://chat.letta.com/preferences/models',
+    );
+    await expect(cloudSettings.getByRole('list', { name: 'Connected models' })).toHaveCount(0);
+  } finally {
+    await desktop.close();
+  }
+});
+
+test('switches between model and provider cards in Settings', async ({ profile }) => {
+  const desktop = await launch(profile);
+  try {
+    const window = await desktop.firstWindow();
+    await expect(window.getByText('No local agents yet')).toBeVisible({ timeout: 20_000 });
+    // Exercise the packaged renderer and preload with deterministic provider data.
+    await desktop.evaluate(
+      ({ ipcMain }, { channels, ollamaHandle, compatibleHandle }) => {
+        let compatible = true;
+        const catalogReady = new Promise<void>((resolve) => {
+          ipcMain.once('violet-test:release-model-catalog', () => resolve());
+        });
+        const providersReady = new Promise<void>((resolve) => {
+          ipcMain.once('violet-test:release-providers', () => resolve());
+        });
+        const ollama = { providerId: 'ollama', providerName: 'ollama', name: 'Ollama' };
+        const custom = {
+          providerId: 'openai-compatible',
+          providerName: 'openai-compatible',
+          name: 'OpenAI Compatible',
+        };
+        ipcMain.removeHandler(channels.modelCatalog);
+        ipcMain.handle(channels.modelCatalog, async () => {
+          await catalogReady;
+          const connectedHandles = compatible ? [ollamaHandle, compatibleHandle] : [ollamaHandle];
+          return {
+            connectedHandles,
+            models: connectedHandles.map((handle) => ({ handle, label: handle })),
+          };
+        });
+        ipcMain.removeHandler(channels.connectedProviders);
+        ipcMain.handle(channels.connectedProviders, async () => {
+          await providersReady;
+          return compatible ? [ollama, custom] : [ollama];
+        });
+        ipcMain.removeHandler(channels.disconnectProvider);
+        ipcMain.handle(channels.disconnectProvider, () => {
+          compatible = false;
+        });
+      },
+      {
+        channels,
+        ollamaHandle: `ollama/${model}`,
+        compatibleHandle: `openai-compatible/${providerModel}`,
+      },
+    );
+
+    await window.getByRole('button', { name: 'Settings', exact: true }).click();
+    const sidebarTabs = window.getByRole('tablist', { name: 'Settings', exact: true });
+    await expect(sidebarTabs.getByRole('tab').first()).toHaveText('General Settings');
+    await expect(sidebarTabs).toHaveCSS('row-gap', '4px');
+    const catalogTab = sidebarTabs.getByRole('tab', { name: 'Models and Providers', exact: true });
+    await expect(catalogTab).toHaveAttribute('aria-selected', 'true');
+    const catalog = window.getByRole('tabpanel', { name: 'Models and Providers', exact: true });
+    const tablist = catalog.getByRole('tablist', { name: 'Models and Providers', exact: true });
+    const modelsTab = tablist.getByRole('tab', { name: 'Models', exact: true });
+    const providersTab = tablist.getByRole('tab', { name: 'Providers', exact: true });
+    const modelsPanel = catalog.getByRole('tabpanel', { name: 'Models', exact: true });
+    const loadingModels = modelsPanel.getByRole('status', { name: 'Loading models…' });
+    await expect(loadingModels).toBeVisible();
+    await expect(loadingModels.locator('.model-settings-card')).toHaveCount(4);
+    await desktop.evaluate(({ ipcMain }) => ipcMain.emit('violet-test:release-model-catalog'));
+    const providersPanel = catalog.getByRole('tabpanel', { name: 'Providers', exact: true });
+    const models = modelsPanel.getByRole('list', { name: 'Connected models' });
+    const providers = providersPanel.getByRole('list', { name: 'Connected providers' });
+    await expect(providersTab).toHaveAttribute('aria-selected', 'false');
+    await expect(modelsTab).toHaveAttribute('aria-selected', 'true');
+    await expect(providersPanel).toBeHidden();
+    await expect(models).toHaveCSS('display', 'grid');
+    const modelCard = models.getByRole('listitem').filter({ hasText: `ollama/${model}` });
+    const name = modelCard.getByText(model, { exact: true });
+    const key = modelCard.getByText(`ollama/${model}`, { exact: true });
+    await expect(name).toBeVisible();
+    await expect(key).toBeVisible();
+    const listBox = await models.boundingBox();
+    const cardBox = await modelCard.boundingBox();
+    expect(cardBox!.width).toBeCloseTo(listBox!.width);
+    const iconBox = await modelCard.locator('img').boundingBox();
+    const nameBox = await name.boundingBox();
+    const keyBox = await key.boundingBox();
+    expect(iconBox!.x).toBeLessThan(nameBox!.x);
+    expect(nameBox!.x).toBeCloseTo(keyBox!.x);
+    expect(nameBox!.y).toBeLessThan(keyBox!.y);
+    await expect
+      .poll(() =>
+        modelCard.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth),
+      )
+      .toBeGreaterThan(0);
+    const compatibleModel = models.getByText(`openai-compatible/${providerModel}`, { exact: true });
+    await expect(compatibleModel).toBeVisible();
+
+    const newProvider = catalog.getByRole('button', { name: '+ New provider', exact: true });
+    await newProvider.click();
+    const picker = window.getByRole('dialog', { name: 'Connect provider' });
+    await expect(picker).toBeVisible();
+    await picker.getByRole('button', { name: 'Cancel' }).click();
+    await expect(picker).toBeHidden();
+
+    await modelsTab.press('ArrowRight');
+    await expect(providersTab).toBeFocused();
+    await expect(providersTab).toHaveAttribute('aria-selected', 'true');
+    await expect(newProvider).toBeVisible();
+    await expect(modelsPanel).toBeHidden();
+    const loadingProviders = providersPanel.getByRole('status', { name: 'Loading providers…' });
+    await expect(loadingProviders).toBeVisible();
+    const providerSkeletonCards = loadingProviders.locator('.model-settings-cards > li');
+    await expect(providerSkeletonCards).toHaveCount(3);
+    const skeletonBox = await providerSkeletonCards.first().boundingBox();
+    await desktop.evaluate(({ ipcMain }) => ipcMain.emit('violet-test:release-providers'));
+    await expect(loadingProviders).toBeHidden();
+    await expect(providers).toHaveCSS('display', 'grid');
+    const providerCard = providers.getByRole('listitem').filter({ hasText: 'Ollama' });
+    const providerBox = await providerCard.boundingBox();
+    const providersBox = await providers.boundingBox();
+    expect(skeletonBox!.width).toBeCloseTo(providerBox!.width);
+    expect(skeletonBox!.height).toBeCloseTo(providerBox!.height);
+    expect(providerBox!.width).toBeCloseTo(providersBox!.width);
+    await expect
+      .poll(() =>
+        providerCard.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth),
+      )
+      .toBeGreaterThan(0);
+    const compatibleCard = providers.getByRole('listitem').filter({ hasText: 'OpenAI Compatible' });
+    await expect(compatibleCard.locator('.provider-icon .model-symbol')).toBeVisible();
+
+    await compatibleCard.getByRole('button', { name: 'Actions for openai-compatible' }).click();
+    await window.getByRole('button', { name: 'Disconnect', exact: true }).click();
+    const disconnect = window.getByRole('dialog', { name: 'Disconnect provider' });
+    await disconnect.getByRole('button', { name: 'Disconnect', exact: true }).click();
+    await expect(disconnect).toBeHidden();
+    await expect(compatibleCard).toHaveCount(0);
+    await modelsTab.click();
+    await expect(modelCard).toBeVisible();
+    await expect(compatibleModel).toHaveCount(0);
   } finally {
     await desktop.close();
   }
@@ -90,7 +1013,6 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
 }) => {
   test.setTimeout(120_000);
   const alternateModel = 'violet-alternate:latest';
-  const providerModel = 'violet-provider-fixture';
   const providerKey = 'violet-test-key';
   let releaseReply: (() => void) | undefined;
   const replyGate = new Promise<void>((resolve) => {
@@ -157,28 +1079,45 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       LETTA_OLLAMA_CONTEXT_LENGTH: '32768',
     };
 
-    await runFile(
-      process.execPath,
-      [
-        '--input-type=module',
-        '--eval',
-        `
-        import { LettaAgentClient } from '@letta-ai/letta-agent-sdk';
-        await using client = new LettaAgentClient({ backend: 'local', appServer: { pinGlobalAgent: false } });
-        const agentId = await client.createAgent({ name: 'Atlas', model: 'ollama/${model}' });
-        await client.conversations.create({ agentId, summary: 'Trip notes' });
-        await client.createAgent({ name: 'Lyra', model: 'ollama/${model}' });
-      `,
-      ],
-      { env, timeout: 60_000 },
-    );
-
     const desktop = await launch(profile, env);
     try {
       const window = await desktop.firstWindow();
       const rail = window.getByRole('navigation', { name: 'Agents' });
       const atlas = rail.getByRole('button', { name: 'Atlas' });
       const lyra = rail.getByRole('button', { name: 'Lyra' });
+      await test.step('Set up the agents and their chat history', async () => {
+        await expect(window.getByText('No local agents yet')).toBeVisible({ timeout: 20_000 });
+        await desktop.evaluate(({ app }, fixtureModel) => {
+          const { createRequire } = process.getBuiltinModule('node:module');
+          const load = createRequire(`${app.getAppPath()}/package.json`);
+          const { LettaAgentClient } = load(
+            '@letta-ai/letta-agent-sdk',
+          ) as typeof import('@letta-ai/letta-agent-sdk');
+          // eslint-disable-next-line @typescript-eslint/unbound-method -- The wrapper forwards the live client with call().
+          const createAgent = LettaAgentClient.prototype.createAgent;
+          // Seed the named chat through the same Letta server the app will use for the test.
+          LettaAgentClient.prototype.createAgent = async function (options) {
+            const id = await createAgent.call(this, { ...options, model: fixtureModel });
+            if (options?.name === 'Atlas') {
+              await this.conversations.create({ agentId: id, summary: 'Trip notes' });
+            } else if (options?.name === 'Lyra') {
+              LettaAgentClient.prototype.createAgent = createAgent;
+            }
+            return id;
+          };
+        }, `ollama/${model}`);
+
+        const addAgent = window.getByRole('button', { name: 'Create an agent' });
+        const agentDialog = window.getByRole('dialog', { name: 'Create an agent' });
+        for (const name of ['Atlas', 'Lyra']) {
+          await addAgent.click();
+          await agentDialog.getByLabel('Agent name', { exact: true }).fill(name);
+          await agentDialog.getByRole('button', { name: 'Create', exact: true }).click();
+          await expect(rail.getByRole('button', { name, exact: true })).toBeVisible({
+            timeout: 20_000,
+          });
+        }
+      });
       await lyra.click({ timeout: 20_000 });
       await expect(atlas.locator('.avatar-art svg')).toBeVisible();
       await expect(lyra).toHaveAttribute('aria-pressed', 'true');
@@ -241,22 +1180,36 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await atlas.click();
       await window
         .getByRole('navigation', { name: 'Conversations' })
-        .getByRole('button', { name: 'Trip notes' })
+        .getByRole('button', { name: 'Trip notes', exact: true })
         .click();
       await expect(schedules).toBeHidden();
 
       await window.getByRole('button', { name: 'Settings', exact: true }).click();
-      const modelTabs = window.getByRole('tablist', { name: 'Model settings' });
-      const modelsTab = modelTabs.getByRole('tab', { name: 'Models', exact: true });
-      const providersTab = modelTabs.getByRole('tab', { name: 'Providers', exact: true });
-      const connected = window.getByRole('list', { name: 'Connected models' });
-      await expect(modelsTab).toHaveAttribute('aria-selected', 'true');
-      await expect(window.getByRole('button', { name: 'Connect provider' })).toBeVisible();
-      await expect(connected.getByText(`ollama/${alternateModel}`, { exact: true })).toBeVisible();
+      const catalog = window.getByRole('tabpanel', { name: 'Models and Providers', exact: true });
+      const settingsTabs = catalog.getByRole('tablist', {
+        name: 'Models and Providers',
+        exact: true,
+      });
+      const modelsTab = settingsTabs.getByRole('tab', { name: 'Models', exact: true });
+      const providersTab = settingsTabs.getByRole('tab', { name: 'Providers', exact: true });
+      const modelsPanel = window.getByRole('tabpanel', { name: 'Models', exact: true });
+      const providersPanel = window.getByRole('tabpanel', { name: 'Providers', exact: true });
+      const connected = modelsPanel.getByRole('list', { name: 'Connected models' });
+      const connectedProviders = providersPanel.getByRole('list', { name: 'Connected providers' });
+      const connectProvider = catalog.getByRole('button', { name: '+ New provider', exact: true });
+      await expect(connected).toHaveCSS('display', 'grid');
+      const ollamaCard = connected
+        .getByRole('listitem')
+        .filter({ hasText: `ollama/${alternateModel}` });
+      await expect(ollamaCard.getByText(`ollama/${alternateModel}`, { exact: true })).toBeVisible();
+      await expect
+        .poll(() =>
+          ollamaCard.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth),
+        )
+        .toBeGreaterThan(0);
       await expect(connected.getByText(providerModel)).toHaveCount(0);
-      await modelsTab.press('ArrowRight');
-      await expect(providersTab).toBeFocused();
-      await window.getByRole('button', { name: 'Connect provider' }).click();
+      await providersTab.click();
+      await connectProvider.click();
       const picker = window.getByRole('dialog', { name: 'Connect provider' });
       const providerSearch = picker.getByRole('searchbox', { name: 'Search providers' });
       await expect(providerSearch).toBeFocused();
@@ -309,8 +1262,12 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
         .fill(`http://127.0.0.1:${address.port}/v1`);
       await providerDialog.getByRole('button', { name: 'Connect', exact: true }).click();
       await expect(providerDialog).toBeHidden();
-      const connectedProviders = window.getByRole('list', { name: 'Connected providers' });
-      const providerActions = connectedProviders.getByRole('button', {
+      await expect(connectedProviders).toHaveCSS('display', 'grid');
+      const compatibleCard = connectedProviders.getByRole('listitem').filter({
+        has: window.getByRole('button', { name: 'Actions for openai-compatible' }),
+      });
+      await expect(compatibleCard.locator('.provider-icon .model-symbol')).toBeVisible();
+      const providerActions = compatibleCard.getByRole('button', {
         name: 'Actions for openai-compatible',
       });
       await expect(providerActions).toBeVisible();
@@ -324,7 +1281,7 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
         connected.getByText(`openai-compatible/${providerModel}`, { exact: true }),
       ).toBeVisible();
       await providersTab.click();
-      await window.getByRole('button', { name: 'Connect provider' }).click();
+      await connectProvider.click();
       await providerSearch.fill('openai-compatible');
       await expect(compatible).toHaveAccessibleDescription('Connected');
       await compatible.click();
@@ -335,10 +1292,10 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
 
       const conversations = window.getByRole('navigation', { name: 'Conversations' });
       await expect(window.getByRole('heading', { name: 'Recent', exact: true })).toBeVisible();
-      const original = conversations.getByRole('button', { name: 'Trip notes' });
-      await expect(original.getByText('Never', { exact: true })).toBeVisible();
+      const original = conversations.getByRole('button', { name: 'Trip notes', exact: true });
       await original.click();
       await expect(window.getByRole('heading', { name: 'Trip notes' })).toBeVisible();
+      await expect(window.getByText('Send a message to start the conversation.')).toBeVisible();
       await window.getByRole('button', { name: 'New Chat', exact: true }).click();
       await expect(window.getByRole('heading', { name: 'New chat', exact: true })).toBeVisible();
       await window.getByRole('button', { name: 'Back', exact: true }).click();
@@ -362,8 +1319,23 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       ).toHaveCount(0);
       await window.getByRole('button', { name: 'Choose model' }).click();
       const models = window.getByRole('group', { name: 'Available models' });
-      await expect(models.getByRole('button', { name: /violet-provider-fixture/ })).toBeVisible();
-      await models.getByRole('button', { name: /violet-alternate/ }).click({ timeout: 20_000 });
+      const modelSearch = models.getByRole('searchbox', { name: 'Search models' });
+      const providerOption = models.getByRole('button', { name: /violet-provider-fixture/ });
+      await expect(models).toHaveCSS('height', '300px');
+      await expect(modelSearch).toBeFocused();
+      await expect(providerOption).toBeVisible();
+      await expect(providerOption.locator('.provider-icon .model-symbol')).toBeVisible();
+      await modelSearch.fill('no-such-fixture-model');
+      await expect(models.getByRole('status')).toHaveText('No models match your search.');
+      await modelSearch.fill('OLLAMA VIOLET-ALTERNATE');
+      await expect(providerOption).toHaveCount(0);
+      const ollamaOption = models.getByRole('button', { name: /violet-alternate/ });
+      await expect
+        .poll(() =>
+          ollamaOption.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth),
+        )
+        .toBeGreaterThan(0);
+      await ollamaOption.click();
       await window.locator('.composer input[type="file"]').setInputFiles({
         name: 'notes.txt',
         mimeType: 'text/plain',
@@ -371,7 +1343,14 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       });
       await expect(window.getByRole('button', { name: 'Remove notes.txt' })).toBeVisible();
       await composer.fill('Say hello.');
+      await window.emulateMedia({ reducedMotion: 'no-preference' });
       await composer.press('Enter');
+      const thinking = window.getByRole('status').filter({ hasText: 'Thinking…' });
+      await expect(thinking).toBeVisible();
+      await expect(thinking).toHaveCSS('animation-name', 'thinking-shimmer');
+      await window.emulateMedia({ reducedMotion: 'reduce' });
+      await expect(thinking).toHaveCSS('animation-name', 'none');
+      await window.emulateMedia({ reducedMotion: 'no-preference' });
       await expect(atlas.locator('.agent-activity > span')).toHaveCount(4);
       const badge = atlas.locator('.agent-activity');
       await expect(badge).toBeVisible();
@@ -397,6 +1376,7 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       expect(downstreamRequest).toContain(`"model":"${alternateModel}"`);
       expect(downstreamRequest).toContain('Violet attachment fixture.');
       await expect(window.getByRole('button', { name: 'Stop response' })).toHaveCount(0);
+      await expect(thinking).toHaveCount(0);
       await expect(window.getByRole('meter', { name: 'Subscription remaining' })).toHaveCount(0);
       await newChat.click();
       await expect(window.getByRole('heading', { name: 'New chat', exact: true })).toBeVisible();
@@ -407,6 +1387,20 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await repliedChat.click();
       await expect(window.getByRole('article').getByText('Say hello.')).toBeVisible();
       await expect(window.getByText('Hello from local Letta.', { exact: true })).toBeVisible();
+      await original.hover();
+      await conversations.getByRole('button', { name: 'Pin Trip notes', exact: true }).click();
+      await expect(original).toHaveAccessibleDescription(/^Pinned/);
+      await expect(conversations.getByRole('heading').first()).toHaveText('Pinned');
+      await expect(
+        conversations
+          .getByRole('list', { name: 'Pinned' })
+          .getByRole('button', { name: 'Trip notes', exact: true }),
+      ).toBeVisible();
+      await expect(
+        conversations
+          .getByRole('list', { name: 'Recent' })
+          .getByRole('button', { name: 'Say hello.', exact: true }),
+      ).toBeVisible();
 
       await window.getByRole('button', { name: 'Create an agent' }).click();
       const dialog = window.getByRole('dialog', { name: 'Create an agent' });
@@ -443,6 +1437,17 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await expect(
         conversations.getByRole('button', { name: 'Say hello.', exact: true }),
       ).toBeVisible();
+      await expect(original).toHaveAccessibleDescription(/^Pinned/);
+      await original.click();
+      await expect(window.getByRole('heading', { name: 'Trip notes', exact: true })).toBeVisible();
+      await original.hover();
+      await conversations.getByRole('button', { name: 'Archive Trip notes', exact: true }).click();
+      await expect(original).toHaveCount(0);
+      await expect(window.getByRole('heading', { name: 'Trip notes', exact: true })).toHaveCount(0);
+      await window.reload();
+      await atlas.click();
+      await expect(repliedChat).toBeVisible();
+      await expect(original).toHaveCount(0);
       await expect(
         conversations.getByRole('button', { name: 'New chat', exact: true }),
       ).toHaveCount(0);

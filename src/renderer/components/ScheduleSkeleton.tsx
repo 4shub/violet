@@ -1,4 +1,4 @@
-const placeholderRows = [0, 1, 2];
+const placeholderRows = [0, 1];
 
 export function ScheduleSkeleton({ detail }: { detail: boolean }) {
   return (

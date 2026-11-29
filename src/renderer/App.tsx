@@ -1,24 +1,39 @@
-import { useRef, useState } from 'react';
-import type { Agent, ChatApi, Conversation, NewAgent } from '../shared/chat';
-import { chat } from './chat-api';
+import { useId, useMemo, useRef, useState } from 'react';
+import type {
+  Agent,
+  ChatApi,
+  CloudAccountChange,
+  CloudAccountStatus,
+  ConnectionType,
+  Conversation,
+  ConversationAction,
+  Environment,
+  NewAgent,
+} from '../shared/chat';
+import { chat, createCloudChat } from './chat-api';
 import { AgentListSkeleton } from './components/AgentListSkeleton';
-import { Avatar } from './components/Avatar';
-import { ChatPane } from './components/ChatPane';
+import { AgentAvatarLoader, Avatar } from './components/Avatar';
+import { ChatPane, ChatPaneSkeleton } from './components/ChatPane';
 import { ConversationList } from './components/ConversationList';
 import { ConversationListSkeleton } from './components/ConversationListSkeleton';
+import { ContextMenu, type ContextMenuTarget } from './components/ContextMenu';
 import { CreateAgentDialog } from './components/CreateAgentDialog';
+import { CloudApiKeyDialog, GeneralSettings } from './components/GeneralSettings';
+import { MemoryView } from './components/MemoryView';
+import { OnboardingDialog } from './components/OnboardingDialog';
 import { PaneMessage } from './components/PaneMessage';
 import { SchedulesView } from './components/SchedulesView';
 import { SelectionList } from './components/SelectionList';
-import { SettingsView } from './components/SettingsView';
+import { SettingsView, type SettingsTab } from './components/SettingsView';
 import { WindowBar } from './components/WindowBar';
 import { describeError, useResource } from './use-resource';
+import { useScrollbars } from './use-scrollbars';
 import { useTurns } from './use-turns';
 
 interface Destination {
   agentId: string;
   conversationId?: string;
-  view?: 'schedules';
+  view?: 'schedules' | 'memory';
   scheduleId?: string;
 }
 
@@ -29,17 +44,154 @@ interface Navigation {
 }
 
 export function App({ api = chat }: { api?: ChatApi }) {
-  const agents = useResource(api.listAgents, 'local');
+  useScrollbars();
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>();
+  const [environmentError, setEnvironmentError] = useState('');
+  const [keyPrompt, setKeyPrompt] = useState(false);
+  const [keyPromptDismissed, setKeyPromptDismissed] = useState(false);
+  const cloudAccount = useResource(api.getCloudAccount, 'cloud-account');
+  const [updatedCloudAccount, setUpdatedCloudAccount] = useState<CloudAccountStatus>();
+  const cloudAccountResult = updatedCloudAccount
+    ? { status: 'ready' as const, data: updatedCloudAccount }
+    : cloudAccount.result;
+  const account = cloudAccountResult.status === 'ready' ? cloudAccountResult.data : undefined;
+  const connectionType = account?.connectionType ?? 'Local';
+  const cloudId = account?.workspaceId;
+  const cloudApi = useMemo(
+    () => (cloudId && api === chat ? createCloudChat(cloudId) : api),
+    [api, cloudId],
+  );
+  const environment =
+    connectionType === 'Cloud' ||
+    (connectionType === 'Both' && account?.preferredEnvironment === 'cloud' && cloudId)
+      ? 'cloud'
+      : 'local';
+  const needsKey = environment === 'cloud' && !cloudId;
+  const promptForKey = keyPrompt || (needsKey && !keyPromptDismissed);
+
+  async function updateAccount(change: CloudAccountChange) {
+    const updated = await api.updateCloudAccount(change);
+    setUpdatedCloudAccount(updated);
+    if ('connectionType' in change) {
+      if (change.connectionType !== 'Local' && !updated.hasApiKey) setKeyPrompt(true);
+    } else if ('apiKey' in change && change.apiKey === null) {
+      setKeyPromptDismissed(true);
+    }
+  }
+
+  function selectEnvironment(next: Environment) {
+    setEnvironmentError('');
+    if (next === 'cloud' && !cloudId) setKeyPrompt(true);
+    else {
+      void updateAccount({ preferredEnvironment: next }).then(
+        () => setSettingsTab(undefined),
+        (error: unknown) => setEnvironmentError(describeError(error)),
+      );
+    }
+  }
+
+  const workspaceApi = environment === 'cloud' ? cloudApi : api;
+  return (
+    <AgentAvatarLoader value={workspaceApi.getAgentAvatar}>
+      <Workspace
+        key={environment === 'cloud' ? (cloudId ?? 'cloud-setup') : 'local'}
+        api={workspaceApi}
+        environment={environment}
+        connectionType={connectionType}
+        onSelectEnvironment={selectEnvironment}
+        settingsTab={settingsTab}
+        setSettingsTab={setSettingsTab}
+        generalSettings={
+          <GeneralSettings
+            result={cloudAccountResult}
+            onRetry={cloudAccount.refresh}
+            onUpdate={updateAccount}
+          />
+        }
+        needsKey={needsKey}
+        loadingAccount={
+          cloudAccountResult.status === 'loading' || Boolean(account?.needsOnboarding)
+        }
+        onAddKey={() => setKeyPrompt(true)}
+        keyDialog={
+          promptForKey && (
+            <CloudApiKeyDialog
+              prompt
+              hasApiKey={false}
+              onSave={async (apiKey) => {
+                await updateAccount({ apiKey, selectCloud: true });
+                setKeyPrompt(false);
+                setSettingsTab(undefined);
+              }}
+              onClose={() => {
+                setKeyPrompt(false);
+                setKeyPromptDismissed(true);
+              }}
+            />
+          )
+        }
+      />
+      {account?.needsOnboarding && <OnboardingDialog onComplete={updateAccount} />}
+      {environmentError && (
+        <p className="workspace-error" role="alert">
+          {environmentError}
+        </p>
+      )}
+    </AgentAvatarLoader>
+  );
+}
+
+function Workspace({
+  api,
+  environment,
+  connectionType,
+  onSelectEnvironment,
+  settingsTab,
+  setSettingsTab,
+  generalSettings,
+  needsKey,
+  loadingAccount,
+  onAddKey,
+  keyDialog,
+}: {
+  api: ChatApi;
+  environment: Environment;
+  connectionType: ConnectionType;
+  onSelectEnvironment: (environment: Environment) => void;
+  settingsTab: SettingsTab | undefined;
+  setSettingsTab: React.Dispatch<React.SetStateAction<SettingsTab | undefined>>;
+  generalSettings: React.ReactNode;
+  needsKey: boolean;
+  loadingAccount: boolean;
+  onAddKey: () => void;
+  keyDialog: React.ReactNode;
+}) {
+  const cloud = environment === 'cloud';
+  const agents = useResource(api.listAgents, needsKey || loadingAccount ? undefined : environment);
   const [navigation, setNavigation] = useState<Navigation>({ back: [], forward: [] });
   const navigationRevision = useRef(0);
   const [sidebarsOpen, setSidebarsOpen] = useState(true);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsOpen = settingsTab !== undefined;
   const [agentDialogOpen, setAgentDialogOpen] = useState(false);
+  const [otherAgentsOpen, setOtherAgentsOpen] = useState(false);
+  const otherAgentsId = useId();
   const [createdAgents, setCreatedAgents] = useState<Agent[]>([]);
+  const [agentMenu, setAgentMenu] = useState<{ agentId: string; target: ContextMenuTarget }>();
+  const [favoriteChanges, setFavoriteChanges] = useState<Record<string, boolean>>({});
+  const [pendingFavorites, setPendingFavorites] = useState<ReadonlySet<string>>(() => new Set());
+  const [favoriteError, setFavoriteError] = useState('');
   const [photoNotice, setPhotoNotice] = useState<{ agentId: string; message: string }>();
   const [selectedChats, setSelectedChats] = useState<Record<string, string>>({});
   const [created, setCreated] = useState<Record<string, Conversation[]>>({});
   const [creation, setCreation] = useState<{ agentId: string; error?: string }>();
+  const [conversationChanges, setConversationChanges] = useState<
+    Record<string, ConversationAction>
+  >({});
+  const [changingConversation, setChangingConversation] = useState(false);
+  const [conversationError, setConversationError] = useState<{
+    agentId: string;
+    message: string;
+  }>();
   const { turns, updatedChats, send, stop, clearFinished } = useTurns(api);
   const workingAgents = new Set(
     Object.values(turns)
@@ -52,9 +204,15 @@ export function App({ api = chat }: { api?: ChatApi }) {
     ...createdAgents.filter(({ id }) => !loadedAgents.some((item) => item.id === id)),
     ...loadedAgents,
   ];
-  const agent = agentList.find(({ id }) => id === navigation.current?.agentId) ?? agentList[0];
+  const favorites = agentList.filter(isFavorite);
+  const otherAgents = agentList.filter((item) => !isFavorite(item));
+  const otherAgentsLabel = otherAgentsOpen ? 'Hide other agents' : 'Show other agents';
+  const agent =
+    agentList.find(({ id }) => id === navigation.current?.agentId) ?? favorites[0] ?? agentList[0];
+  const menuAgent = agentMenu && agentList.find(({ id }) => id === agentMenu.agentId);
   const view = navigation.current?.view;
   const schedulesOpen = view === 'schedules';
+  const memoryOpen = view === 'memory';
   const conversations = useResource(
     api.listConversations,
     agent?.id,
@@ -65,16 +223,23 @@ export function App({ api = chat }: { api?: ChatApi }) {
   const allConversations = [
     ...added.filter((item) => !saved.some(({ id }) => id === item.id)),
     ...saved,
-  ].map(
-    (item) =>
-      updatedChats[item.id] ?? added.find(({ id, draft }) => draft && id === item.id) ?? item,
-  );
+  ]
+    .filter(({ id }) => conversationChanges[id] !== 'archive')
+    .map((item) => {
+      const details =
+        updatedChats[item.id] ?? added.find(({ id, draft }) => draft && id === item.id) ?? item;
+      const action = conversationChanges[item.id];
+      return { ...details, pinned: action ? action === 'pin' : item.pinned };
+    });
   const items = allConversations.filter(({ draft }) => !draft);
-  const showConversationSkeleton =
-    items.length === 0 &&
+  const chatLoading =
+    !needsKey &&
     (agent ? conversations.result.status === 'loading' : agents.result.status === 'loading');
+  const showConversationSkeleton = chatLoading && items.length === 0;
   const targetId = navigation.current?.conversationId ?? (agent && selectedChats[agent.id]);
-  const conversation = allConversations.find(({ id }) => id === targetId) ?? items[0];
+  const conversation =
+    allConversations.find(({ id }) => id === targetId) ??
+    allConversations.find(({ draft }) => !draft);
   const scheduleId = navigation.current?.scheduleId;
   const location = agent && {
     agentId: agent.id,
@@ -103,7 +268,7 @@ export function App({ api = chat }: { api?: ChatApi }) {
 
   function remember(target: Destination) {
     const { agentId, conversationId } = target;
-    if (!conversationId || target.view === 'schedules') return;
+    if (!conversationId || target.view) return;
     clearFinished(conversationId);
     setSelectedChats((current) => ({ ...current, [agentId]: conversationId }));
   }
@@ -139,12 +304,71 @@ export function App({ api = chat }: { api?: ChatApi }) {
     }
   }
 
+  async function changeConversation(agentId: string, id: string, action: ConversationAction) {
+    if (changingConversation) return;
+    setChangingConversation(true);
+    setConversationError(undefined);
+    try {
+      await api.changeConversation(agentId, id, action);
+      setConversationChanges((current) => ({ ...current, [id]: action }));
+      if (action === 'archive') {
+        setSelectedChats((current) => {
+          if (current[agentId] !== id) return current;
+          const next = { ...current };
+          delete next[agentId];
+          return next;
+        });
+        setNavigation((current) => ({
+          current:
+            current.current?.conversationId === id
+              ? { ...current.current, conversationId: undefined }
+              : current.current,
+          back: current.back.filter(({ conversationId }) => conversationId !== id),
+          forward: current.forward.filter(({ conversationId }) => conversationId !== id),
+        }));
+      }
+    } catch (error) {
+      setConversationError({ agentId, message: describeError(error) });
+    } finally {
+      setChangingConversation(false);
+    }
+  }
+
+  function isFavorite(item: Agent) {
+    return favoriteChanges[item.id] ?? item.favorite ?? false;
+  }
+
+  async function changeFavorite(item: Agent) {
+    if (pendingFavorites.has(item.id)) return;
+    const favorite = !isFavorite(item);
+    setPendingFavorites((current) => new Set(current).add(item.id));
+    setFavoriteError('');
+    try {
+      await api.setAgentFavorite(item.id, favorite);
+      if (agent) {
+        setNavigation((current) =>
+          current.current ? current : { ...current, current: { agentId: agent.id } },
+        );
+      }
+      setFavoriteChanges((current) => ({ ...current, [item.id]: favorite }));
+    } catch (error) {
+      setFavoriteError(describeError(error));
+    } finally {
+      setPendingFavorites((current) => {
+        const next = new Set(current);
+        next.delete(item.id);
+        return next;
+      });
+    }
+  }
+
   async function createAgent(input: NewAgent) {
     const { agent: createdAgent, photoError } = await api.createAgent(input);
     setCreatedAgents((current) => [createdAgent, ...current]);
     setPhotoNotice(photoError ? { agentId: createdAgent.id, message: photoError } : undefined);
-    setSettingsOpen(false);
+    setSettingsTab(undefined);
     setSidebarsOpen(true);
+    if (favorites.length) setOtherAgentsOpen(true);
     visit({ agentId: createdAgent.id });
   }
 
@@ -152,33 +376,75 @@ export function App({ api = chat }: { api?: ChatApi }) {
     <div
       className="workspace"
       data-sidebars={sidebarsOpen || settingsOpen ? 'open' : 'closed'}
-      data-view={settingsOpen ? 'settings' : schedulesOpen ? 'schedules' : 'chat'}
+      data-view={settingsOpen ? 'settings' : (view ?? 'chat')}
     >
       <WindowBar
         agent={settingsOpen ? undefined : agent}
-        title={settingsOpen ? 'Settings' : schedulesOpen ? 'Schedules' : conversation?.title}
+        loading={!settingsOpen && !agent && chatLoading}
+        title={
+          settingsOpen
+            ? 'Settings'
+            : schedulesOpen
+              ? 'Schedules'
+              : memoryOpen
+                ? 'Memory'
+                : conversation?.title
+        }
         canGoBack={settingsOpen || navigation.back.length > 0}
         canGoForward={!settingsOpen && navigation.forward.length > 0}
         sidebarsOpen={sidebarsOpen || settingsOpen}
         sidebarsLocked={settingsOpen}
+        connectionType={connectionType}
+        environment={environment}
+        onSelectEnvironment={onSelectEnvironment}
+        onConfigureLetta={() => {
+          navigationRevision.current += 1;
+          setSettingsTab('general');
+        }}
         onBack={() => {
-          if (settingsOpen) setSettingsOpen(false);
+          if (settingsOpen) setSettingsTab(undefined);
           else navigate('back');
         }}
         onForward={() => navigate('forward')}
         onToggleSidebars={() => setSidebarsOpen((open) => !open)}
       />
       <div id="agent-sidebar" className="agent-rail">
-        {agents.result.status === 'loading' && agentList.length === 0 ? (
+        {!needsKey && agents.result.status === 'loading' && agentList.length === 0 ? (
           <AgentListSkeleton />
         ) : (
           <SelectionList
             label="Agents"
             className="agent-list"
-            items={agentList}
+            showNameTooltip
+            sections={
+              favorites.length && otherAgents.length
+                ? [
+                    { label: 'Favorite agents', items: favorites, heading: null },
+                    {
+                      label: 'Other agents',
+                      items: otherAgents,
+                      listId: otherAgentsId,
+                      collapsed: !otherAgentsOpen,
+                      heading: (
+                        <button
+                          type="button"
+                          className="agent-list-toggle"
+                          aria-label={otherAgentsLabel}
+                          title={otherAgentsLabel}
+                          aria-controls={otherAgentsId}
+                          aria-expanded={otherAgentsOpen}
+                          onClick={() => setOtherAgentsOpen((open) => !open)}
+                        >
+                          <span className="agent-list-chevron" aria-hidden="true" />
+                        </button>
+                      ),
+                    },
+                  ]
+                : [{ items: agentList }]
+            }
             selectedId={settingsOpen ? undefined : agent?.id}
             onSelect={(agentId) => {
-              setSettingsOpen(false);
+              setSettingsTab(undefined);
               if (agentId !== agent?.id)
                 visit({ agentId, conversationId: selectedChats[agentId], view });
             }}
@@ -187,12 +453,16 @@ export function App({ api = chat }: { api?: ChatApi }) {
               workingAgents.has(item.id) ? 'Working on a conversation' : undefined
             }
             renderItem={(item) => <Avatar agent={item} working={workingAgents.has(item.id)} />}
+            onItemContextMenu={
+              cloud ? (item, target) => setAgentMenu({ agentId: item.id, target }) : undefined
+            }
           >
             <button
               type="button"
               className="add-agent"
               aria-label="Create an agent"
               title="Create an agent"
+              disabled={needsKey || (cloud && agents.result.status !== 'ready')}
               onClick={() => setAgentDialogOpen(true)}
             >
               <span aria-hidden="true">+</span>
@@ -207,15 +477,21 @@ export function App({ api = chat }: { api?: ChatApi }) {
           title="Settings"
           onClick={() => {
             navigationRevision.current += 1;
-            setSettingsOpen((open) => !open);
+            setSettingsTab((tab) => (tab ? undefined : 'catalog'));
           }}
         >
           <span aria-hidden="true">⚙︎</span>
         </button>
       </div>
       <div className="workspace-content">
-        {settingsOpen ? (
-          <SettingsView api={api} />
+        {settingsTab ? (
+          <SettingsView
+            api={api}
+            settingsTab={settingsTab}
+            onSettingsTabChange={setSettingsTab}
+            generalSettings={generalSettings}
+            cloud={cloud}
+          />
         ) : (
           <aside
             id="conversation-sidebar"
@@ -242,7 +518,7 @@ export function App({ api = chat }: { api?: ChatApi }) {
               <div className="sidebar-schedules">
                 <button
                   type="button"
-                  className="sidebar-schedules-button"
+                  className="sidebar-view-button"
                   aria-pressed={schedulesOpen}
                   disabled={!agent}
                   onClick={() => {
@@ -256,11 +532,32 @@ export function App({ api = chat }: { api?: ChatApi }) {
                     }
                   }}
                 >
-                  <span className="calendar-symbol" aria-hidden="true" />
                   Schedules
+                  <span className="calendar-symbol" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="sidebar-view-button"
+                  aria-pressed={memoryOpen}
+                  disabled={!agent}
+                  onClick={() => {
+                    if (agent)
+                      visit({
+                        agentId: agent.id,
+                        conversationId: conversation?.id,
+                        view: 'memory',
+                      });
+                  }}
+                >
+                  Memory
+                  <span className="memory-symbol" aria-hidden="true">
+                    <span />
+                    <span />
+                    <span />
+                    <span />
+                  </span>
                 </button>
               </div>
-              <h3 className="sidebar-recent">Recent</h3>
               {photoNotice && photoNotice.agentId === agent?.id && (
                 <p className="inline-error" role="alert">
                   {photoNotice.message}
@@ -271,24 +568,35 @@ export function App({ api = chat }: { api?: ChatApi }) {
                   {creationError}
                 </p>
               )}
-              {agent && conversations.result.status === 'error' && (
-                <PaneMessage title="Couldn’t load chats" onRetry={conversations.refresh}>
-                  {conversations.result.message}
-                </PaneMessage>
-              )}
-              {agent && conversations.result.status === 'ready' && items.length === 0 && (
-                <p className="sidebar-empty">No conversations yet.</p>
+              {conversationError && conversationError.agentId === agent?.id && (
+                <p className="inline-error" role="alert">
+                  {conversationError.message}
+                </p>
               )}
               {showConversationSkeleton ? (
                 <ConversationListSkeleton />
               ) : (
-                agent && (
-                  <ConversationList
-                    items={items}
-                    selectedId={schedulesOpen ? undefined : conversation?.id}
-                    onSelect={(conversationId) => visit({ agentId: agent.id, conversationId })}
-                  />
-                )
+                <ConversationList
+                  items={items}
+                  selectedId={view ? undefined : conversation?.id}
+                  onSelect={(conversationId) => {
+                    if (agent) visit({ agentId: agent.id, conversationId });
+                  }}
+                  onAction={(id, action) => {
+                    if (agent) void changeConversation(agent.id, id, action);
+                  }}
+                  changing={changingConversation}
+                  isBusy={(id) => Boolean(turns[id]?.busy)}
+                >
+                  {agent && conversations.result.status === 'error' && (
+                    <PaneMessage title="Couldn’t load chats" onRetry={conversations.refresh}>
+                      {conversations.result.message}
+                    </PaneMessage>
+                  )}
+                  {agent && conversations.result.status === 'ready' && items.length === 0 && (
+                    <p className="sidebar-empty">No conversations yet.</p>
+                  )}
+                </ConversationList>
               )}
             </div>
           </aside>
@@ -298,11 +606,15 @@ export function App({ api = chat }: { api?: ChatApi }) {
             key={agent.id}
             agent={agent}
             api={api}
+            cloud={cloud}
             scheduleId={scheduleId}
             onSelectSchedule={(id) =>
               visit({ ...location, agentId: agent.id, view: 'schedules', scheduleId: id })
             }
           />
+        )}
+        {!settingsOpen && memoryOpen && agent && (
+          <MemoryView key={agent.id} agentId={agent.id} api={api} />
         )}
         {agent && conversation ? (
           <ChatPane
@@ -310,11 +622,23 @@ export function App({ api = chat }: { api?: ChatApi }) {
             agent={agent}
             conversation={conversation}
             listMessages={api.listMessages}
-            listModels={api.listModels}
+            listModels={settingsOpen ? undefined : api.listModels}
+            cloud={cloud}
+            deviceDirectories={api.deviceDirectories}
             getSubscriptionUsage={api.getSubscriptionUsage}
             turn={turns[conversation.id]}
             onSend={(input, messages) => send(agent.id, conversation.id, input, messages)}
             onStop={() => stop(conversation.id)}
+          />
+        ) : chatLoading ? (
+          <ChatPaneSkeleton
+            label={
+              agent
+                ? 'Loading conversations…'
+                : cloud
+                  ? 'Connecting to Letta Cloud…'
+                  : 'Starting local Letta…'
+            }
           />
         ) : (
           <main className="chat-pane" aria-label="Chat">
@@ -322,20 +646,39 @@ export function App({ api = chat }: { api?: ChatApi }) {
               <div className="empty-mark" aria-hidden="true">
                 <span />
               </div>
-              {agent ? (
+              {needsKey ? (
+                <PaneMessage title="Connect to Letta Cloud">
+                  <button type="button" className="settings-action" onClick={onAddKey}>
+                    Add Letta API Key
+                  </button>
+                </PaneMessage>
+              ) : agent ? (
                 <PaneMessage title={`Chat with ${agent.name}`}>
                   Choose a conversation or start a new chat.
                 </PaneMessage>
               ) : agents.result.status === 'error' ? (
-                <PaneMessage title="Couldn’t connect to local Letta" onRetry={agents.refresh}>
+                <PaneMessage
+                  title={
+                    cloud ? 'Couldn’t connect to Letta Cloud' : 'Couldn’t connect to local Letta'
+                  }
+                  onRetry={agents.refresh}
+                >
                   {agents.result.message}
+                  {cloud && (
+                    <button
+                      type="button"
+                      className="settings-action"
+                      onClick={() => setSettingsTab('general')}
+                    >
+                      Configure Letta Settings
+                    </button>
+                  )}
                 </PaneMessage>
-              ) : agents.result.status === 'loading' ? (
-                <div role="status">
-                  <PaneMessage title="Starting local Letta…" />
-                </div>
               ) : (
-                <PaneMessage title="No local agents yet" onRetry={agents.refresh}>
+                <PaneMessage
+                  title={cloud ? 'No cloud agents yet' : 'No local agents yet'}
+                  onRetry={agents.refresh}
+                >
                   Click + in the agent rail to create an agent.
                 </PaneMessage>
               )}
@@ -345,6 +688,24 @@ export function App({ api = chat }: { api?: ChatApi }) {
       </div>
       {agentDialogOpen && (
         <CreateAgentDialog onCreate={createAgent} onClose={() => setAgentDialogOpen(false)} />
+      )}
+      {keyDialog}
+      {agentMenu && menuAgent && (
+        <ContextMenu
+          label={`Actions for ${menuAgent.name}`}
+          target={agentMenu.target}
+          action={{
+            label: isFavorite(menuAgent) ? 'Unfavorite' : 'Favorite',
+            disabled: pendingFavorites.has(menuAgent.id),
+            onSelect: () => void changeFavorite(menuAgent),
+          }}
+          onClose={() => setAgentMenu((open) => (open === agentMenu ? undefined : open))}
+        />
+      )}
+      {favoriteError && (
+        <p className="workspace-error" role="alert">
+          {favoriteError}
+        </p>
       )}
     </div>
   );

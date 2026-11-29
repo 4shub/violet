@@ -1,0 +1,103 @@
+import { useId } from 'react';
+import type { ConnectionType, Environment } from '../../shared/chat';
+
+const environments = {
+  local: { name: 'Local', description: 'Self-hosted Letta agents' },
+  cloud: { name: 'Cloud', description: 'Agents hosted on Letta Cloud' },
+};
+
+export function EnvironmentIcon({ environment }: { environment: Environment }) {
+  return (
+    <svg
+      className="environment-icon"
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {environment === 'local' ? (
+        <path d="M4 4.5h12a1 1 0 0 1 1 1v7H3v-7a1 1 0 0 1 1-1ZM3 12.5l-1 3h16l-1-3" />
+      ) : (
+        <path d="M5.5 14.5a3 3 0 0 1-.6-5.9 5 5 0 0 1 9.4-1.1 3.5 3.5 0 0 1 .2 7Z" />
+      )}
+    </svg>
+  );
+}
+
+export function EnvironmentPicker({
+  connectionType,
+  environment,
+  onSelect,
+  onConfigure,
+}: {
+  connectionType: ConnectionType;
+  environment: Environment;
+  onSelect: (environment: Environment) => void;
+  onConfigure: () => void;
+}) {
+  const id = useId();
+  return (
+    <div className="environment-picker">
+      <button type="button" className="environment-pill" popoverTarget={id}>
+        <EnvironmentIcon environment={environment} />
+        {environments[environment].name}
+      </button>
+      <div
+        id={id}
+        popover="auto"
+        className="environment-popover"
+        role="group"
+        aria-label="Agent environment"
+      >
+        {connectionType !== 'Cloud' && (
+          <button
+            type="button"
+            className="environment-option"
+            popoverTarget={id}
+            popoverTargetAction="hide"
+            aria-current={environment === 'local' ? 'true' : undefined}
+            disabled={environment === 'local'}
+            onClick={() => onSelect('local')}
+          >
+            <EnvironmentIcon environment="local" />
+            <span className="environment-option-copy">
+              <strong>{environments.local.name}</strong>
+              <small>{environments.local.description}</small>
+            </span>
+          </button>
+        )}
+        {connectionType === 'Both' && <hr className="environment-divider" />}
+        {connectionType !== 'Local' && (
+          <button
+            type="button"
+            className="environment-option"
+            popoverTarget={id}
+            popoverTargetAction="hide"
+            disabled={environment === 'cloud'}
+            aria-current={environment === 'cloud' ? 'true' : undefined}
+            onClick={() => onSelect('cloud')}
+          >
+            <EnvironmentIcon environment="cloud" />
+            <span className="environment-option-copy">
+              <strong>{environments.cloud.name}</strong>
+              <small>{environments.cloud.description}</small>
+            </span>
+          </button>
+        )}
+        <hr className="environment-divider" />
+        <button
+          type="button"
+          className="environment-option"
+          popoverTarget={id}
+          popoverTargetAction="hide"
+          onClick={onConfigure}
+        >
+          Configure Letta Settings
+        </button>
+      </div>
+    </div>
+  );
+}

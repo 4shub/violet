@@ -4,19 +4,27 @@ import {
   attachmentMediaType,
   type Attachment,
   type ChatApi,
+  type ChatComputer,
   type ChatInput,
 } from '../../shared/chat';
-import { describeError } from '../use-resource';
+import { describeError, useResource } from '../use-resource';
+import { ComputerPicker, WorkingDirectoryPicker } from './ComputerPicker';
 import { SubscriptionMeter } from './SubscriptionMeter';
 import { ModelPicker } from './ModelPicker';
 
 type DraftAttachment = Attachment & { id: string };
+const noDirectory = () => Promise.resolve(undefined);
 
 export function Composer({
   agentName,
   currentModel,
   getSubscriptionUsage,
   listModels,
+  conversationId,
+  cloud,
+  computer,
+  onSelectComputer,
+  deviceDirectories,
   busy,
   disabled,
   onSend,
@@ -25,7 +33,12 @@ export function Composer({
   agentName: string;
   currentModel?: string;
   getSubscriptionUsage: ChatApi['getSubscriptionUsage'];
-  listModels: ChatApi['listModels'];
+  listModels?: ChatApi['listModels'];
+  conversationId: string;
+  cloud: boolean;
+  computer: ChatComputer['kind'];
+  onSelectComputer: (computer: ChatComputer['kind']) => void;
+  deviceDirectories?: ChatApi['deviceDirectories'];
   busy: boolean;
   disabled: boolean;
   onSend: (input: ChatInput) => boolean;
@@ -33,17 +46,30 @@ export function Composer({
 }) {
   const [draft, setDraft] = useState('');
   const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
-  const [fileError, setFileError] = useState('');
+  const [composerError, setComposerError] = useState('');
   const [reading, setReading] = useState(false);
   const [model, setModel] = useState('');
+  const [chosenDirectory, setChosenDirectory] = useState<string>();
+  const initialDirectory = useResource(
+    deviceDirectories?.get ?? noDirectory,
+    deviceDirectories ? conversationId : undefined,
+  );
+  const directory =
+    chosenDirectory ??
+    (initialDirectory.result.status === 'ready' ? initialDirectory.result.data : undefined);
   const picker = useRef<HTMLInputElement>(null);
-  const canSend = !busy && !disabled && !reading && Boolean(draft.trim() || attachments.length);
+  const canSend =
+    !busy &&
+    !disabled &&
+    !reading &&
+    (!deviceDirectories || computer === 'cloud' || Boolean(directory)) &&
+    Boolean(draft.trim() || attachments.length);
 
   async function addFiles(event: ChangeEvent<HTMLInputElement>) {
     const selected = Array.from(event.currentTarget.files ?? []);
     event.currentTarget.value = '';
     if (!selected.length) return;
-    setFileError('');
+    setComposerError('');
     setReading(true);
     try {
       if (selected.length + attachments.length > attachmentLimits.count) {
@@ -63,7 +89,7 @@ export function Composer({
       );
       setAttachments((current) => [...current, ...added]);
     } catch (error) {
-      setFileError(describeError(error));
+      setComposerError(describeError(error));
     } finally {
       setReading(false);
     }
@@ -76,11 +102,13 @@ export function Composer({
       text: draft.trim(),
       attachments: attachments.map(({ name, bytes }) => ({ name, bytes })),
       model: model && model !== currentModel ? model : undefined,
+      computer: cloud ? { kind: computer } : undefined,
+      cwd: computer === 'device' ? directory : undefined,
     });
     if (sent) {
       setDraft('');
       setAttachments([]);
-      setFileError('');
+      setComposerError('');
     }
   }
 
@@ -111,7 +139,7 @@ export function Composer({
                 aria-label={`Remove ${name}`}
                 onClick={() => {
                   setAttachments((current) => current.filter((item) => item.id !== id));
-                  setFileError('');
+                  setComposerError('');
                 }}
               >
                 ×
@@ -120,9 +148,9 @@ export function Composer({
           ))}
         </ul>
       )}
-      {fileError && (
+      {composerError && (
         <p className="inline-error" role="alert">
-          {fileError}
+          {composerError}
         </p>
       )}
       <div className="composer-toolbar">
@@ -141,8 +169,39 @@ export function Composer({
           disabled={disabled || reading || attachments.length >= attachmentLimits.count}
           onClick={() => picker.current?.click()}
         >
-          <span aria-hidden="true">+</span>
+          <svg
+            className="environment-icon"
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            aria-hidden="true"
+          >
+            <path d="M10 4v12M4 10h12" />
+          </svg>
         </button>
+        {deviceDirectories && (
+          <>
+            {cloud && (
+              <ComputerPicker
+                computer={computer}
+                disabled={disabled || busy}
+                onChange={onSelectComputer}
+              />
+            )}
+            {computer === 'device' && (
+              <WorkingDirectoryPicker
+                conversationId={conversationId}
+                directories={deviceDirectories}
+                directory={directory}
+                disabled={disabled || busy}
+                onChange={setChosenDirectory}
+                onError={setComposerError}
+              />
+            )}
+          </>
+        )}
         <div className="composer-model">
           <SubscriptionMeter
             model={model || currentModel}

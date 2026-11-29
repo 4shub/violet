@@ -6,6 +6,7 @@ import type {
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { promisify } from 'node:util';
+import { cloudApiUrl } from './cloud-runtime';
 
 const runFile = promisify(execFile);
 
@@ -14,11 +15,29 @@ export class LocalRuntime {
   private stopServer?: () => void;
   private closing = false;
   private providerSignIn?: AbortController;
+  private cloudRuntime?: { workspaceId: string; runtime: LocalRuntime };
 
-  constructor(private readonly cliPath: string) {}
+  constructor(
+    private readonly cliPath: string,
+    private readonly cloudKey?: string,
+  ) {}
 
   async client(): Promise<LettaAgentClient> {
     return (await this.connection()).client;
+  }
+
+  cloudClient(workspaceId: string, apiKey: string): Promise<LettaAgentClient> {
+    if (this.closing) return Promise.reject(new Error('Violet is closing.'));
+    this.retainCloudWorkspace(workspaceId);
+    this.cloudRuntime ??= { workspaceId, runtime: new LocalRuntime(this.cliPath, apiKey) };
+    return this.cloudRuntime.runtime.client();
+  }
+
+  retainCloudWorkspace(workspaceId?: string) {
+    if (this.cloudRuntime && this.cloudRuntime.workspaceId !== workspaceId) {
+      this.cloudRuntime.runtime.close();
+      this.cloudRuntime = undefined;
+    }
   }
 
   async withAppServer<T>(action: (client: AppServerClient) => Promise<T>): Promise<T> {
@@ -69,6 +88,7 @@ export class LocalRuntime {
 
   close() {
     this.closing = true;
+    this.retainCloudWorkspace();
     this.cancelProviderSignIn();
     this.stopServer?.();
   }
@@ -79,13 +99,14 @@ export class LocalRuntime {
 
     const authToken = randomBytes(32).toString('hex');
     const tokenDigest = createHash('sha256').update(authToken).digest('hex');
+    const cloudKey = this.cloudKey;
     const child = spawn(
       process.execPath,
       [
         this.cliPath,
         'server',
         '--backend',
-        'local',
+        cloudKey ? 'cloud' : 'local',
         '--listen',
         'ws://127.0.0.1:0',
         '--ws-auth',
@@ -94,8 +115,18 @@ export class LocalRuntime {
         tokenDigest,
       ],
       {
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', LETTA_CRON_SCHEDULER_SCOPE: 'local' },
-        stdio: ['ignore', 'pipe', 'pipe'],
+        env: {
+          ...process.env,
+          ELECTRON_RUN_AS_NODE: '1',
+          LETTA_CRON_SCHEDULER_SCOPE: 'local',
+          ...(cloudKey && {
+            LETTA_API_KEY: undefined,
+            LETTA_BASE_URL: cloudApiUrl,
+            LETTA_DESKTOP_CREDENTIALS_IPC: '1',
+            LETTA_DISABLE_CRON_SCHEDULER: '1',
+          }),
+        },
+        stdio: ['ignore', 'pipe', 'pipe', cloudKey ? 'ipc' : 'ignore'],
         windowsHide: true,
       },
     );
@@ -112,7 +143,19 @@ export class LocalRuntime {
         reject(new Error('Timed out starting the local Letta server.'));
       }, 20_000);
 
-      child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+      if (cloudKey) {
+        child.once('message', (message: unknown) => {
+          if (!message || typeof message !== 'object' || !('type' in message)) return;
+          if (message.type !== 'desktop_credentials_ready') return;
+          child.send({ type: 'desktop_credentials', accessToken: cloudKey }, (error) => {
+            if (!error) return;
+            clearTimeout(deadline);
+            stop();
+            reject(new Error('Couldn’t authenticate Violet’s local Letta server.'));
+          });
+        });
+      }
+      child.stdout?.setEncoding('utf8').on('data', (chunk: string) => {
         stdout = (stdout + chunk).slice(-8192);
         const address = /^Listening on\s+(ws:\/\/127\.0\.0\.1:\d+)(?:\/ws)?\s*$/m.exec(stdout)?.[1];
         if (address) {
@@ -120,7 +163,7 @@ export class LocalRuntime {
           resolve(address);
         }
       });
-      child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+      child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
         stderr = (stderr + chunk).slice(-8192);
       });
       child.once('error', (error) => {
@@ -133,7 +176,7 @@ export class LocalRuntime {
           this.startup = undefined;
           this.stopServer = undefined;
         }
-        if (!this.closing && stderr) console.error(stderr);
+        if (!this.closing && stderr && !cloudKey) console.error(stderr);
         reject(new Error(`Local Letta server stopped (${code ?? signal ?? 'unknown'}).`));
       });
     });

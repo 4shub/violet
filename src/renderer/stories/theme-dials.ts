@@ -38,6 +38,7 @@ export const groups: ReadonlyArray<{ name: string; dials: readonly Dial[] }> = [
       color('--color-border', 'Dividers'),
       color('--color-border-strong', 'Control borders'),
       color('--color-hover', 'Hover'),
+      color('--color-scrollbar-thumb', 'Scrollbar thumb'),
       color('--color-error', 'Error text'),
       color('--color-accent', 'Accent'),
       color('--color-on-accent', 'Text on accent'),
@@ -46,6 +47,9 @@ export const groups: ReadonlyArray<{ name: string; dials: readonly Dial[] }> = [
       color('--color-accent-hover', 'New Chat hover'),
       color('--color-selection', 'Selected conversation'),
       color('--color-bubble', 'Your message bubble'),
+      color('--color-memory-core', 'Core memory tiles'),
+      color('--color-memory-external', 'External memory tiles'),
+      color('--color-memory-skills', 'Skill memory tiles'),
       {
         token: '--color-scheme',
         label: 'Native controls',
@@ -86,6 +90,7 @@ export const groups: ReadonlyArray<{ name: string; dials: readonly Dial[] }> = [
     name: 'Layout and shape',
     dials: [
       range('--rail-width', 'Agent rail width', 44, 86),
+      range('--scrollbar-size', 'Scrollbar width', 4, 16),
       range('--conversation-width', 'Conversation width', 150, 360),
       range('--header-height', 'Header height', 44, 92),
       range('--conversation-row-height', 'Conversation row height', 28, 60),
