@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/violet-preview.png" alt="Violet showing the agent rail, conversation list, and chat">
+  <img src="assets/violet-desktop-preview.png" alt="Violet on a macOS-style desktop with its icon centered in the Dock">
 </p>
 
 # Violet
