@@ -8,8 +8,10 @@
 
 # Violet
 
+[![CI status](https://github.com/4shub/violet/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/4shub/violet/actions/workflows/ci.yml)
+
 Violet is an [MIT-licensed](LICENSE), open-source desktop client for [Letta](https://github.com/letta-ai/letta). It currently supports self-hosted Letta and is available for macOS.
 
-[Download the latest macOS release](https://github.com/4shub/violet/releases/latest)
+[macOS downloads](https://github.com/4shub/violet/releases)
 
 [Contribute to Violet](Contributing.md)

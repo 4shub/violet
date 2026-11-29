@@ -18,3 +18,27 @@ Violet starts a bundled Letta Code App Server and uses the same local agent stor
 - Run `npm run package` followed by `npm run test:e2e` to test the packaged desktop app against an isolated local Letta store.
 
 Open a pull request with a short summary and the checks you ran. Include a screenshot for visible UI changes. For a bug report, include your macOS version, steps to reproduce, and what you expected to happen. Remove API keys and private conversation data from screenshots and logs.
+
+## Release for macOS
+
+Run the [macOS Release workflow](https://github.com/4shub/violet/actions/workflows/release-macos.yml) manually to preview builds for Apple Silicon and Intel. Select **Sign and notarize the preview ZIPs** to exercise the signed release process. Both modes verify each ZIP and run the desktop tests on the app extracted from it. Signed builds also verify the Developer ID signature, stapled notarization ticket, and macOS distribution policy.
+
+### Set up Apple credentials
+
+1. Create a [Developer ID Application certificate](https://developer.apple.com/help/account/certificates/create-developer-id-certificates). In Keychain Access, export the certificate and its matching private key together as a password-protected `.p12`.
+2. In [App Store Connect → Users and Access → Integrations](https://appstoreconnect.apple.com/access/integrations/api), create a Team API key for notarization under the same Apple developer team. Save the `.p8` file, Key ID, and Issuer ID. The account holder can request API access from this page if needed.
+3. Add the following values under [Violet → Settings → Secrets and variables → Actions](https://github.com/4shub/violet/settings/secrets/actions) as repository secrets.
+
+| Secret                       | Value                                     |
+| ---------------------------- | ----------------------------------------- |
+| `MACOS_CERTIFICATE_BASE64`   | Base64-encoded `.p12` export              |
+| `MACOS_CERTIFICATE_PASSWORD` | Password chosen when exporting the `.p12` |
+| `APPLE_NOTARY_KEY_BASE64`    | Base64-encoded `.p8` file                 |
+| `APPLE_NOTARY_KEY_ID`        | Key ID from App Store Connect             |
+| `APPLE_NOTARY_ISSUER_ID`     | Issuer ID from App Store Connect          |
+
+On macOS, `base64 -i /path/to/file | tr -d '\n' | pbcopy` copies an encoded credential file for pasting directly into GitHub Secrets. Keep both private key files and the export password outside the repository.
+
+### Publish
+
+Push a tag such as `v0.1.0` that matches the version in `package.json`. GitHub publishes both ZIPs after signing, notarization, and verification succeed on both architectures. Tags with a prerelease version, such as `v0.2.0-beta.1`, publish as prereleases.

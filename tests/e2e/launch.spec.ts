@@ -88,7 +88,7 @@ test('starts bundled Letta with an isolated renderer and a fresh profile', async
 test('switches agents, creates a chat, and keeps the streamed reply in history', async ({
   profile,
 }) => {
-  test.slow();
+  test.setTimeout(120_000);
   const alternateModel = 'violet-alternate:latest';
   const providerModel = 'violet-provider-fixture';
   const providerKey = 'violet-test-key';
@@ -170,7 +170,7 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
         await client.createAgent({ name: 'Lyra', model: 'ollama/${model}' });
       `,
       ],
-      { env, timeout: 30_000 },
+      { env, timeout: 60_000 },
     );
 
     const desktop = await launch(profile, env);
