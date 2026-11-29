@@ -1475,6 +1475,7 @@ ul {
   align-items: center;
   gap: 10px;
   min-width: 0;
+  min-block-size: 64px;
   padding: 12px;
   overflow-wrap: anywhere;
   background: var(--color-surface);

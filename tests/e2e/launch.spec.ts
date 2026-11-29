@@ -203,7 +203,7 @@ test('starts bundled Letta with an isolated renderer and a fresh profile', async
     selectedDirectory = await desktop.evaluate(({ app, dialog }) => {
       const folder = app.getPath('userData');
       dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [folder] });
-      return process.getBuiltinModule('node:fs').realpathSync(folder);
+      return process.getBuiltinModule('node:fs').realpathSync.native(folder);
     });
     await window.getByRole('button', { name: 'New Chat', exact: true }).click();
     const folderPicker = window.getByRole('button', { name: /^Change working directory/ });
@@ -278,7 +278,7 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
           'working-directory',
         );
         fs.mkdirSync(folder, { recursive: true });
-        const directory = fs.realpathSync(folder);
+        const directory = fs.realpathSync.native(folder);
         let openCount = 0;
         dialog.showOpenDialog = (
           parentOrOptions: BrowserWindow | OpenDialogOptions,
