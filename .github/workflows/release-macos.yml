@@ -1,4 +1,4 @@
-name: macOS Release
+name: Desktop Release
 
 on:
   push:
@@ -14,10 +14,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: macos-release-${{ github.ref }}
+  group: desktop-release-${{ github.ref }}
 
 jobs:
-  build:
+  macos:
     strategy:
       fail-fast: false
       matrix:
@@ -137,16 +137,75 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Check release tag
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $version = node -p "require('./package.json').version"
+          if ($env:TAG -cne "v$version") {
+            throw "The release tag must match package.json (expected v$version)."
+          }
+      - run: npm ci
+      - run: npm run check
+      - name: Make Windows x64 ZIP
+        run: npm run make -- --platform win32 --arch x64
+      - name: Verify Windows ZIP
+        id: zip
+        run: |
+          $version = node -p "require('./package.json').version"
+          $bundle = 'Violet-win32-x64'
+          $archive = (Resolve-Path -LiteralPath "out/make/zip/win32/x64/$bundle-$version.zip").Path
+          $extracted = Join-Path $env:RUNNER_TEMP 'violet-release'
+          $destination = Join-Path $extracted $bundle
+          Expand-Archive -LiteralPath $archive -DestinationPath $destination
+          $app = Join-Path $destination 'Violet.exe'
+          $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($app))
+          try {
+            $reader.BaseStream.Position = 0x3c
+            $reader.BaseStream.Position = $reader.ReadInt32()
+            if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0x8664) {
+              throw 'Expected a Windows x64 executable in the ZIP.'
+            }
+          } finally {
+            $reader.Dispose()
+          }
+          if ([Diagnostics.FileVersionInfo]::GetVersionInfo($app).ProductVersion -cne $version) {
+            throw "Expected Violet.exe to have product version $version."
+          }
+          "archive=$archive" >> $env:GITHUB_OUTPUT
+          "extracted=$extracted" >> $env:GITHUB_OUTPUT
+      - name: Test the app extracted from the ZIP
+        env:
+          VIOLET_TEST_OUT_DIR: ${{ steps.zip.outputs.extracted }}
+        run: npm run test:e2e
+      - uses: actions/upload-artifact@v5
+        with:
+          name: violet-windows-x64
+          path: ${{ steps.zip.outputs.archive }}
+          compression-level: 0
+          if-no-files-found: error
+
   publish:
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: build
+    needs: [macos, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v5
         with:
-          pattern: violet-macos-*
+          pattern: violet-*
           merge-multiple: true
           path: release
       - name: Publish GitHub release
@@ -161,6 +220,7 @@ jobs:
             flags+=(--prerelease)
           fi
           gh release create "$TAG" --verify-tag --generate-notes "${flags[@]}" \
-            --notes 'Choose arm64 for Apple Silicon or x64 for Intel. Both builds are signed with Developer ID and notarized by Apple.' \
+            --notes 'For macOS, choose arm64 for Apple Silicon or x64 for Intel. Both macOS builds are signed with Developer ID and notarized by Apple. On Windows x64, extract the unsigned ZIP and run Violet.exe.' \
             "release/Violet-darwin-arm64-$version.zip" \
-            "release/Violet-darwin-x64-$version.zip"
+            "release/Violet-darwin-x64-$version.zip" \
+            "release/Violet-win32-x64-$version.zip"
