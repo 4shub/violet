@@ -298,9 +298,10 @@ ul {
 .agent-list {
   flex: 1;
   min-height: 0;
-  padding: 0;
+  padding-block: 0;
+  padding-inline: var(--scrollbar-size) 0;
   overflow: auto;
-  scrollbar-gutter: stable both-edges;
+  scrollbar-gutter: stable;
 }
 .selection-name-tooltip,
 .composer-icon-tooltip,
@@ -421,7 +422,7 @@ ul {
   content: '';
   position: absolute;
   inset-block-start: 50%;
-  inset-inline-start: 0;
+  inset-inline-start: calc(-1 * var(--scrollbar-size));
   inline-size: var(--rail-indicator-width);
   block-size: 0;
   border-start-end-radius: var(--rail-indicator-width);
