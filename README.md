@@ -22,7 +22,10 @@ Extract the entire ZIP, then open `Violet.exe` from the extracted folder. The Wi
 
 ### macOS (Apple silicon and Intel)
 
-A macOS download hasn’t been published yet. To build on your Mac, follow the [local setup](Contributing.md#run-locally) and run `npm run package`.
+- [Download for Apple Silicon (arm64 ZIP)](https://github.com/4shub/violet/releases/download/macos-preview-0.1.1/Violet-darwin-arm64-0.1.1.zip)
+- [Download for Intel (x64 ZIP)](https://github.com/4shub/violet/releases/download/macos-preview-0.1.1/Violet-darwin-x64-0.1.1.zip)
+
+Extract the ZIP and move `Violet.app` to Applications. Both macOS builds are signed and notarized.
 
 [All releases](https://github.com/4shub/violet/releases)
 
