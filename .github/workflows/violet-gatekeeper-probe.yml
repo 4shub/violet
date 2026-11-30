@@ -32,10 +32,28 @@ jobs:
           ditto -x -k "$archive" "$work/extracted"
           app="$HOME/Applications/Violet.app"
           test ! -e "$app"
-          mv "$work/extracted/Violet.app" "$app"
-          xattr -w com.apple.quarantine "0081;$(printf '%x' "$(date +%s)");Safari;" "$app"
+          staged="$work/extracted/Violet.app"
+          xattr -w com.apple.quarantine "0081;$(printf '%x' "$(date +%s)");Chrome;" "$staged"
+          if ! osascript - "$staged" "$HOME/Applications" <<'APPLESCRIPT'
+          on run argv
+            set sourceApp to POSIX file (item 1 of argv)
+            set destinationFolder to POSIX file (item 2 of argv)
+            with timeout of 10 seconds
+              tell application "Finder" to move sourceApp to destinationFolder
+            end timeout
+          end run
+          APPLESCRIPT
+          then
+            echo "Finder move unavailable; moving the quarantined app with mv."
+            if [[ ! -e "$app" ]]; then mv "$staged" "$app"; fi
+          fi
           xattr -p com.apple.quarantine "$app"
           started=$(date '+%Y-%m-%d %H:%M:%S')
+          sudo -n /usr/bin/log stream --level debug --style compact \
+            --predicate 'process == "syspolicyd" OR process CONTAINS[c] "xprotect" OR process == "CoreServicesUIAgent"' \
+            >"$work/security-live.log" 2>&1 &
+          logger=$!
+          sleep 2
           open -n "$app" >"$work/open.log" 2>&1 &
           launcher=$!
           renderer=no
@@ -48,9 +66,15 @@ jobs:
           done
           kill "$launcher" 2>/dev/null || true
           cat "$work/open.log"
-          /usr/bin/log show --start "$started" --style compact --info \
-            --predicate '(process == "syspolicyd" OR process == "CoreServicesUIAgent") AND (eventMessage CONTAINS[c] "Violet" OR eventMessage CONTAINS[c] "Xprotect assessment")' \
-            | tee "$work/security.log"
+          ps -axo pid,state,command | grep -E '[V]iolet.app/Contents|[V]iolet Helper' || true
+          kill "$logger" 2>/dev/null || true
+          sudo -n /usr/bin/log show --start "$started" --style compact --info --debug \
+            --predicate 'process == "syspolicyd" OR process CONTAINS[c] "xprotect" OR process == "CoreServicesUIAgent"' \
+            >"$work/security-history.log"
+          cat "$work/security-live.log" "$work/security-history.log" \
+            | grep -Ei 'violet|xprotect assessment|prompt shown|gatekeeper denial|unexpected result|scan error' \
+            | cut -c1-900 | tail -120 | tee "$work/security.log" || true
+          /usr/bin/syspolicy_check distribution "$app" || true
           echo "Violet renderer started: $renderer"
           if grep -Ei 'Gatekeeper denial|Unexpected Xprotect assessment result|Prompt shown \(8, 0\)' "$work/security.log"; then
             echo 'The launch logged a security assessment failure. See the entries above for the affected app.'
