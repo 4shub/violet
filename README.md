@@ -16,7 +16,7 @@ Violet is an [MIT-licensed](LICENSE), open-source desktop client for [Letta](htt
 
 ### Windows (x64)
 
-[Download Violet 0.1.1 Preview for Windows x64 (ZIP)](https://github.com/4shub/violet/releases/download/windows-preview-0.1.1/Violet-win32-x64-0.1.1.zip)
+[Download Violet for Windows x64 (ZIP)](https://github.com/4shub/violet/releases/download/windows-preview-0.1.1/Violet-win32-x64-0.1.1.zip)
 
 Extract the entire ZIP, then open `Violet.exe` from the extracted folder. The Windows preview is unsigned.
 
