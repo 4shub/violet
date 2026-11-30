@@ -1,0 +1,59 @@
+name: Violet 0.1.1 first launch
+
+on:
+  push:
+    branches: [test/violet-011-gatekeeper]
+
+permissions:
+  contents: read
+
+jobs:
+  first-launch:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - name: Verify the published ZIP and try a quarantined launch
+        shell: bash
+        run: |
+          set -euo pipefail
+          sw_vers
+          uname -m
+          /usr/sbin/spctl --status
+          work=$(mktemp -d "$RUNNER_TEMP/violet-first-launch.XXXXXX")
+          archive="$work/Violet-darwin-arm64-0.1.1.zip"
+          curl -fsSL --retry 3 --max-time 180 -o "$archive" \
+            https://github.com/4shub/violet/releases/download/macos-preview-0.1.1/Violet-darwin-arm64-0.1.1.zip
+          echo "edbeaaa87697c9d2c4c1ff44f433e6ac8ef685ce6a96b1c5a66b3c4f9a660693  $archive" | shasum -a 256 -c
+          mkdir -p "$work/extracted" "$HOME/Applications"
+          ditto -x -k "$archive" "$work/extracted"
+          app="$HOME/Applications/Violet.app"
+          test ! -e "$app"
+          mv "$work/extracted/Violet.app" "$app"
+          xattr -w com.apple.quarantine "0081;$(printf '%x' "$(date +%s)");Safari;" "$app"
+          xattr -p com.apple.quarantine "$app"
+          started=$(date '+%Y-%m-%d %H:%M:%S')
+          open -n "$app" >"$work/open.log" 2>&1 &
+          launcher=$!
+          renderer=no
+          for attempt in {1..30}; do
+            if pgrep -f '[V]iolet Helper \(Renderer\)' >/dev/null; then
+              renderer=yes
+              break
+            fi
+            sleep 2
+          done
+          kill "$launcher" 2>/dev/null || true
+          cat "$work/open.log"
+          /usr/bin/log show --start "$started" --style compact --info \
+            --predicate '(process == "syspolicyd" OR process == "CoreServicesUIAgent") AND (eventMessage CONTAINS[c] "Violet" OR eventMessage CONTAINS[c] "Xprotect assessment")' \
+            | tee "$work/security.log"
+          echo "Violet renderer started: $renderer"
+          if grep -Ei 'Gatekeeper denial|Unexpected Xprotect assessment result|Prompt shown \(8, 0\)' "$work/security.log"; then
+            echo 'The launch logged a security assessment failure. See the entries above for the affected app.'
+            exit 1
+          fi
+          test "$renderer" = yes
