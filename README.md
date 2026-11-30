@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/violet-desktop-preview.png" alt="Violet’s desktop Memory viewer with memory blocks and a scrollable Memory History panel">
+  <img src="assets/violet-desktop-preview.png" alt="Violet’s desktop conversation view with the agent sidebar, chat messages, and message composer">
 </p>
 
 # Violet
