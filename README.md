@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/violet-desktop-preview.png" alt="Violet’s desktop conversation view with the agent sidebar, chat messages, and message composer">
+  <img src="assets/violet-desktop-preview.png#1" alt="Violet’s desktop conversation view with the agent sidebar, chat messages, and message composer">
 </p>
 
 # Violet
@@ -13,20 +13,12 @@
 Violet is an [MIT-licensed](LICENSE), open-source desktop client for [Letta](https://github.com/letta-ai/letta). It supports local agents and Letta Cloud on macOS and Windows.
 
 ## Downloads
-
-### Windows (x64)
-
-[Download Violet for Windows x64 (ZIP)](https://github.com/4shub/violet/releases/download/windows-preview-0.1.1/Violet-win32-x64-0.1.1.zip)
-
-Extract the entire ZIP, then open `Violet.exe` from the extracted folder. The Windows preview is unsigned.
-
-### macOS (Apple silicon and Intel)
-
+### Latest
+- [Download Violet for Windows x64 (ZIP)](https://github.com/4shub/violet/releases/download/windows-preview-0.1.1/Violet-win32-x64-0.1.1.zip)
 - [Download for Apple Silicon (arm64 ZIP)](https://github.com/4shub/violet/releases/download/macos-preview-0.1.1/Violet-darwin-arm64-0.1.1.zip)
 - [Download for Intel (x64 ZIP)](https://github.com/4shub/violet/releases/download/macos-preview-0.1.1/Violet-darwin-x64-0.1.1.zip)
 
-Extract the ZIP and move `Violet.app` to Applications. Both macOS builds are signed and notarized.
-
 [All releases](https://github.com/4shub/violet/releases)
 
+## Contribute
 [Contribute to Violet](Contributing.md)
