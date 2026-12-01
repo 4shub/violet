@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Conversation, ConversationAction } from '../../shared/chat';
+import type { ContextMenuTarget } from './ContextMenu';
 import { SelectionList } from './SelectionList';
 
 const relativeTime = new Intl.RelativeTimeFormat();
@@ -36,6 +37,7 @@ export function ConversationList({
   onSelect,
   onAction,
   onHideMainChat,
+  onContextMenu,
   changing,
   isBusy,
   children,
@@ -45,6 +47,7 @@ export function ConversationList({
   onSelect: (id: string) => void;
   onAction: (id: string, action: ConversationAction) => void;
   onHideMainChat: (agentId: string) => void;
+  onContextMenu: (id: string, target: ContextMenuTarget) => void;
   changing: boolean;
   isBusy: (id: string) => boolean;
   children?: ReactNode;
@@ -73,6 +76,7 @@ export function ConversationList({
       ]}
       selectedId={selectedId}
       onSelect={onSelect}
+      onItemContextMenu={(item, target) => onContextMenu(item.id, target)}
       getName={(item) => item.title}
       getDescription={(item) =>
         [item.pinned && 'Pinned', item.lastMessageLabel ?? 'Never'].filter(Boolean).join(' · ')

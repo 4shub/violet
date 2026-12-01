@@ -282,6 +282,7 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
         let juniperFavorite = true;
         let olderFavorite = true;
         let pinned = true;
+        let summary = 'Cloud history';
         const fs = process.getBuiltinModule('node:fs');
         const path = process.getBuiltinModule('node:path');
         const home = app.getPath('home');
@@ -377,19 +378,20 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
                 {
                   id: conversationId,
                   agent_id: agentId,
-                  summary: 'Cloud history',
+                  summary,
                   is_pinned: pinned,
                 },
               ]);
             case `/v1/conversations/${conversationId}`:
               if (request.method === 'PATCH') {
-                const body = (await request.json()) as { is_pinned: boolean };
-                pinned = body.is_pinned;
+                const body = (await request.json()) as { is_pinned?: boolean; summary?: string };
+                pinned = body.is_pinned ?? pinned;
+                summary = body.summary ?? summary;
               }
               return Response.json({
                 id: conversationId,
                 agent_id: agentId,
-                summary: 'Cloud history',
+                summary,
                 is_pinned: pinned,
               });
             case `/v1/conversations/${olderConversationId}`:
@@ -899,6 +901,23 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
     await expect(juniper).toBeVisible();
     await expect(older).toBeVisible();
     await expect(showOtherAgents.or(hideOtherAgents)).toHaveCount(0);
+    await juniper.click();
+    const conversationList = window.getByRole('navigation', { name: 'Conversations' });
+    await conversationList
+      .getByRole('button', { name: 'Cloud history', exact: true })
+      .press('Shift+F10');
+    await window.getByRole('menuitem', { name: 'Rename conversation' }).click();
+    const renameCloudChat = window.getByRole('dialog', { name: 'Rename conversation' });
+    await renameCloudChat.getByRole('textbox', { name: 'Conversation title' }).fill('Cloud notes');
+    await renameCloudChat.getByRole('button', { name: 'Rename', exact: true }).click();
+    const renamedCloudChat = conversationList.getByRole('button', {
+      name: 'Cloud notes',
+      exact: true,
+    });
+    await expect(renamedCloudChat).toBeVisible();
+    await window.reload();
+    await juniper.click();
+    await expect(renamedCloudChat).toBeVisible();
     await window.getByRole('button', { name: 'Settings', exact: true }).click();
     const cloudSettings = window.getByRole('tabpanel', { name: 'Models', exact: true });
     const configureModels = cloudSettings.getByRole('link', { name: 'Configure models' });
@@ -1483,14 +1502,36 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await expect(original).toHaveAccessibleDescription(/^Pinned/);
       await original.click();
       await expect(window.getByRole('heading', { name: 'Trip notes', exact: true })).toBeVisible();
-      await original.hover();
-      await conversations.getByRole('button', { name: 'Archive Trip notes', exact: true }).click();
-      await expect(original).toHaveCount(0);
-      await expect(window.getByRole('heading', { name: 'Trip notes', exact: true })).toHaveCount(0);
+      await original.click({ button: 'right' });
+      await window.getByRole('menuitem', { name: 'Rename conversation' }).click();
+      const rename = window.getByRole('dialog', { name: 'Rename conversation' });
+      const title = rename.getByRole('textbox', { name: 'Conversation title' });
+      await expect(title).toHaveValue('Trip notes');
+      await title.fill('   ');
+      await expect(rename.getByRole('button', { name: 'Rename', exact: true })).toBeDisabled();
+      await title.fill('  Travel plans  ');
+      await rename.getByRole('button', { name: 'Rename', exact: true }).click();
+      await expect(rename).toBeHidden();
+      const renamed = conversations.getByRole('button', { name: 'Travel plans', exact: true });
+      await expect(renamed).toHaveAccessibleDescription(/^Pinned/);
+      await expect(
+        window.getByRole('heading', { name: 'Travel plans', exact: true }),
+      ).toBeVisible();
+      await window.reload();
+      await atlas.click();
+      await expect(renamed).toBeVisible();
+      await renamed.hover();
+      await conversations
+        .getByRole('button', { name: 'Archive Travel plans', exact: true })
+        .click();
+      await expect(renamed).toHaveCount(0);
+      await expect(window.getByRole('heading', { name: 'Travel plans', exact: true })).toHaveCount(
+        0,
+      );
       await window.reload();
       await atlas.click();
       await expect(repliedChat).toBeVisible();
-      await expect(original).toHaveCount(0);
+      await expect(renamed).toHaveCount(0);
       await expect(
         conversations.getByRole('button', { name: 'New chat', exact: true }),
       ).toHaveCount(0);
@@ -1511,8 +1552,12 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
         await expect(window.getByText('Say hello in Main Chat.', { exact: true })).toHaveCount(0);
         await main.click();
         await expect(window.getByText('Say hello in Main Chat.', { exact: true })).toBeVisible();
-        await atlas.click({ button: 'right' });
-        await window.getByRole('menuitem', { name: 'Hide agent main chat' }).click();
+        await main.click({ button: 'right' });
+        const mainMenu = window.getByRole('menu', { name: 'Actions for Main Chat' });
+        await expect(mainMenu.getByRole('menuitem', { name: 'Rename conversation' })).toHaveCount(
+          0,
+        );
+        await mainMenu.getByRole('menuitem', { name: 'Hide Main Chat' }).click();
         await expect(main).toHaveCount(0);
         await lyra.click();
         await expect(main).toBeVisible();

@@ -37,6 +37,8 @@ export const chat = {
   listConversations: (agentId: string) => window.violet.listConversations(agentId),
   changeConversation: (...args: Parameters<ChatApi['changeConversation']>) =>
     window.violet.changeConversation(...args),
+  renameConversation: (...args: Parameters<ChatApi['renameConversation']>) =>
+    window.violet.renameConversation(...args),
   listSchedules: (agentId: string) => window.violet.listSchedules(agentId),
   listMemory: (agentId: string) => window.violet.listMemory(agentId),
   listMemoryHistory: (agentId: string) => window.violet.listMemoryHistory(agentId),
