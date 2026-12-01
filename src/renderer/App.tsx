@@ -665,6 +665,7 @@ function Workspace({
             key={`chat:${conversation.id}`}
             agent={agent}
             conversation={conversation}
+            acceptFileDrop={!settingsOpen && !view}
             listMessages={api.listMessages}
             listModels={settingsOpen ? undefined : api.listModels}
             cloud={cloud}

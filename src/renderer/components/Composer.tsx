@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type FormEvent } from 'react';
 import {
   attachmentLimits,
   attachmentMediaType,
@@ -15,12 +15,158 @@ import { ModelPicker } from './ModelPicker';
 type DraftAttachment = Attachment & { id: string };
 const noDirectory = () => Promise.resolve(undefined);
 
+function AttachmentDismissIcon({ size }: { size: number }) {
+  return (
+    <svg
+      aria-hidden="true"
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.5"
+      strokeLinecap="round"
+    >
+      <path d="m5 5 10 10M15 5 5 15" />
+    </svg>
+  );
+}
+
+function AttachmentDropOverlay({ onFiles }: { onFiles: (files: File[]) => void }) {
+  const [dragging, setDragging] = useState(false);
+  const addFiles = useEffectEvent(onFiles);
+
+  useEffect(() => {
+    let entered = 0;
+
+    function allowDrop(event: DragEvent) {
+      if (!event.dataTransfer?.types.includes('Files')) return;
+      event.preventDefault();
+      setDragging(true);
+    }
+
+    function enter(event: DragEvent) {
+      if (!event.dataTransfer?.types.includes('Files')) return;
+      entered++;
+      allowDrop(event);
+    }
+
+    function reset() {
+      entered = 0;
+      setDragging(false);
+    }
+
+    function leave() {
+      if (--entered <= 0) reset();
+    }
+
+    function drop(event: DragEvent) {
+      const files = event.dataTransfer?.files;
+      reset();
+      if (!files?.length) return;
+      event.preventDefault();
+      addFiles(Array.from(files));
+    }
+
+    window.addEventListener('dragenter', enter);
+    window.addEventListener('dragover', allowDrop);
+    window.addEventListener('dragleave', leave);
+    window.addEventListener('dragend', reset);
+    window.addEventListener('blur', reset);
+    window.addEventListener('drop', drop);
+    return () => {
+      window.removeEventListener('dragenter', enter);
+      window.removeEventListener('dragover', allowDrop);
+      window.removeEventListener('dragleave', leave);
+      window.removeEventListener('dragend', reset);
+      window.removeEventListener('blur', reset);
+      window.removeEventListener('drop', drop);
+    };
+  }, []);
+
+  if (!dragging) return null;
+  return (
+    <div className="attachment-drop-overlay" role="status">
+      <svg
+        aria-hidden="true"
+        width="40"
+        height="40"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <rect x="3" y="3" width="18" height="18" rx="3" />
+        <circle cx="8.5" cy="8.5" r="1.5" />
+        <path d="m3 17 5-5 3 3 4-5 6 6" />
+      </svg>
+      <span>Drag an image to attach</span>
+    </div>
+  );
+}
+
+function ImagePreview({ name, bytes, mediaType }: Attachment & { mediaType: string }) {
+  const [failed, setFailed] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const expandedImage = useRef<HTMLImageElement>(null);
+  const imageUrl = useRef('');
+  const attachImage = useCallback(
+    (image: HTMLImageElement) => {
+      const url = URL.createObjectURL(new Blob([bytes], { type: mediaType }));
+      imageUrl.current = url;
+      image.src = url;
+      return () => URL.revokeObjectURL(url);
+    },
+    [bytes, mediaType],
+  );
+
+  if (failed) return <span title={name}>{name}</span>;
+  return (
+    <>
+      <button
+        className="composer-image-open"
+        type="button"
+        aria-label={`Preview ${name}`}
+        aria-haspopup="dialog"
+        title={name}
+        onClick={() => {
+          if (!expandedImage.current) return;
+          expandedImage.current.src = imageUrl.current;
+          dialog.current?.showModal();
+        }}
+      >
+        <img ref={attachImage} alt={name} onError={() => setFailed(true)} />
+      </button>
+      <dialog
+        className="composer-image-dialog"
+        ref={dialog}
+        aria-label={`Image preview: ${name}`}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) event.currentTarget.close();
+        }}
+      >
+        <img ref={expandedImage} alt={name} />
+        <button
+          type="button"
+          aria-label="Close image preview"
+          onClick={() => dialog.current?.close()}
+        >
+          <AttachmentDismissIcon size={20} />
+        </button>
+      </dialog>
+    </>
+  );
+}
+
 export function Composer({
   agentName,
   currentModel,
   getSubscriptionUsage,
   listModels,
   conversationId,
+  acceptFileDrop,
   cloud,
   computer,
   onSelectComputer,
@@ -35,6 +181,7 @@ export function Composer({
   getSubscriptionUsage: ChatApi['getSubscriptionUsage'];
   listModels?: ChatApi['listModels'];
   conversationId: string;
+  acceptFileDrop: boolean;
   cloud: boolean;
   computer: ChatComputer['kind'];
   onSelectComputer: (computer: ChatComputer['kind']) => void;
@@ -48,6 +195,7 @@ export function Composer({
   const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
   const [composerError, setComposerError] = useState('');
   const [reading, setReading] = useState(false);
+  const readingFiles = useRef(false);
   const [model, setModel] = useState('');
   const [chosenDirectory, setChosenDirectory] = useState<string>();
   const initialDirectory = useResource(
@@ -65,10 +213,9 @@ export function Composer({
     (!deviceDirectories || computer === 'cloud' || Boolean(directory)) &&
     Boolean(draft.trim() || attachments.length);
 
-  async function addFiles(event: ChangeEvent<HTMLInputElement>) {
-    const selected = Array.from(event.currentTarget.files ?? []);
-    event.currentTarget.value = '';
-    if (!selected.length) return;
+  async function addFiles(selected: File[]) {
+    if (!selected.length || disabled || readingFiles.current) return;
+    readingFiles.current = true;
     setComposerError('');
     setReading(true);
     try {
@@ -91,6 +238,7 @@ export function Composer({
     } catch (error) {
       setComposerError(describeError(error));
     } finally {
+      readingFiles.current = false;
       setReading(false);
     }
   }
@@ -114,6 +262,36 @@ export function Composer({
 
   return (
     <form className="composer" onSubmit={submit}>
+      {acceptFileDrop && !disabled && (
+        <AttachmentDropOverlay onFiles={(files) => void addFiles(files)} />
+      )}
+      {attachments.length > 0 && (
+        <ul className="composer-attachments" aria-label="Attachments">
+          {attachments.map(({ id, name, bytes }) => {
+            const mediaType = attachmentMediaType(name);
+            return (
+              <li key={id} className={mediaType ? 'composer-image-attachment' : 'composer-file'}>
+                {mediaType ? (
+                  <ImagePreview name={name} bytes={bytes} mediaType={mediaType} />
+                ) : (
+                  <span title={name}>{name}</span>
+                )}
+                <button
+                  className="attachment-remove"
+                  type="button"
+                  aria-label={`Remove ${name}`}
+                  onClick={() => {
+                    setAttachments((current) => current.filter((item) => item.id !== id));
+                    setComposerError('');
+                  }}
+                >
+                  <AttachmentDismissIcon size={14} />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
       <textarea
         aria-label={`Message ${agentName}`}
         placeholder={`Message ${agentName}…`}
@@ -129,25 +307,6 @@ export function Composer({
           }
         }}
       />
-      {attachments.length > 0 && (
-        <ul className="composer-attachments" aria-label="Attachments">
-          {attachments.map(({ id, name }) => (
-            <li key={id}>
-              <span title={name}>{name}</span>
-              <button
-                type="button"
-                aria-label={`Remove ${name}`}
-                onClick={() => {
-                  setAttachments((current) => current.filter((item) => item.id !== id));
-                  setComposerError('');
-                }}
-              >
-                ×
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
       {composerError && (
         <p className="inline-error" role="alert">
           {composerError}
@@ -159,7 +318,11 @@ export function Composer({
           ref={picker}
           hidden
           multiple
-          onChange={(event) => void addFiles(event)}
+          onChange={(event) => {
+            const files = Array.from(event.currentTarget.files ?? []);
+            event.currentTarget.value = '';
+            void addFiles(files);
+          }}
         />
         <button
           className="attachment-button"

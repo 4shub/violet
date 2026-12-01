@@ -39,6 +39,7 @@ export function ChatPaneSkeleton({ label }: { label: string }) {
 export function ChatPane({
   agent,
   conversation,
+  acceptFileDrop,
   listMessages,
   listModels,
   cloud,
@@ -50,6 +51,7 @@ export function ChatPane({
 }: {
   agent: Agent;
   conversation: Conversation;
+  acceptFileDrop: boolean;
   listMessages: ChatApi['listMessages'];
   listModels?: ChatApi['listModels'];
   cloud: boolean;
@@ -102,6 +104,7 @@ export function ChatPane({
           getSubscriptionUsage={getSubscriptionUsage}
           listModels={listModels}
           conversationId={conversation.id}
+          acceptFileDrop={acceptFileDrop}
           cloud={cloud}
           computer={computer}
           onSelectComputer={setComputer}
