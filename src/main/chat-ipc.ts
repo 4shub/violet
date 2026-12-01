@@ -641,6 +641,20 @@ export function registerChatIpc(
     },
   );
 
+  handleWorkspace(
+    channels.renameConversation,
+    async (_sender, client, _workspaceId, rawAgentId, rawId, rawTitle) => {
+      const agentId = readId(rawAgentId);
+      const id = readId(rawId);
+      const title = typeof rawTitle === 'string' ? rawTitle.trim() : '';
+      if (!title) throw new Error('Enter a conversation title.');
+      const conversation = await client.conversations.retrieve(id);
+      if (conversation.agent_id !== agentId || conversation.archived)
+        throw new Error('Conversation not found for this agent.');
+      await client.conversations.update(id, { summary: title });
+    },
+  );
+
   async function openDraft(client: LettaAgentClient, agentId: string): Promise<Conversation> {
     const limit = 100;
     let after: string | undefined;

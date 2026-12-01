@@ -347,6 +347,13 @@ export function createDemoChat(scenario: Scenario): ChatApi {
       else chats[index] = { ...conversation, pinned: action === 'pin' };
       return Promise.resolve();
     },
+    renameConversation: (agentId, id, title) => {
+      const index = chats.findIndex((item) => item.id === id && item.agentId === agentId);
+      const conversation = chats[index];
+      if (!conversation) return Promise.reject(new Error('Conversation not found.'));
+      chats[index] = { ...conversation, title };
+      return Promise.resolve();
+    },
     listSchedules: (agentId) =>
       scenario === 'loadingSchedules'
         ? new Promise<AgentSchedule[]>(() => {})

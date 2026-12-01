@@ -210,6 +210,7 @@ export interface ChatApi {
   createAgent: (input: NewAgent) => Promise<{ agent: Agent; photoError?: string }>;
   listConversations: (agentId: string) => Promise<Conversation[]>;
   changeConversation: (agentId: string, id: string, action: ConversationAction) => Promise<void>;
+  renameConversation: (agentId: string, id: string, title: string) => Promise<void>;
   createConversation: (agentId: string) => Promise<Conversation>;
   listSchedules: (agentId: string) => Promise<AgentSchedule[]>;
   listMemory: (agentId: string) => Promise<MemoryIndex>;
@@ -251,6 +252,7 @@ export const channels = {
   newAgent: 'violet:new-agent',
   conversations: 'violet:conversations',
   changeConversation: 'violet:change-conversation',
+  renameConversation: 'violet:rename-conversation',
   newConversation: 'violet:new-conversation',
   schedules: 'violet:schedules',
   memory: 'violet:memory',

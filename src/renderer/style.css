@@ -1155,7 +1155,7 @@ ul {
   box-shadow: var(--shadow-workspace);
 }
 .connection-types input:focus-visible + span,
-.cloud-api-key-field input:focus-visible {
+:is(.cloud-api-key-field, .conversation-title-field) input:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
@@ -1178,11 +1178,11 @@ ul {
   margin-bottom: 12px;
   color: var(--color-muted);
 }
-.cloud-api-key-field {
+:is(.cloud-api-key-field, .conversation-title-field) {
   display: grid;
   gap: 6px;
 }
-.cloud-api-key-field input {
+:is(.cloud-api-key-field, .conversation-title-field) input {
   width: 100%;
   min-width: 0;
   padding: 7px 9px;
