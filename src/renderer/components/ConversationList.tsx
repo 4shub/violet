@@ -21,10 +21,9 @@ function PinIcon() {
   );
 }
 
-function lastMessageLabel(timestamp: string | null, now: number) {
-  if (!timestamp) return undefined;
-  const elapsedMinutes = Math.floor((now - Date.parse(timestamp)) / 60_000);
-  if (!Number.isFinite(elapsedMinutes)) return undefined;
+function lastMessageLabel(timestamp: number, now: number) {
+  if (!Number.isFinite(timestamp)) return undefined;
+  const elapsedMinutes = Math.floor((now - timestamp) / 60_000);
   if (elapsedMinutes < 1) return 'Just now';
   if (elapsedMinutes < 60) return relativeTime.format(-elapsedMinutes, 'minute');
   if (elapsedMinutes < 1440) return relativeTime.format(-Math.floor(elapsedMinutes / 60), 'hour');
@@ -59,12 +58,16 @@ export function ConversationList({
     return () => window.clearInterval(timer);
   }, []);
 
-  const rows = items.map((item) => ({
-    ...item,
-    lastMessageLabel: lastMessageLabel(item.lastMessageAt, now),
-  }));
+  const rows = items.map((item) => {
+    const timestamp = Date.parse(item.lastMessageAt ?? '');
+    const lastMessageTime = Number.isFinite(timestamp) ? timestamp : -Infinity;
+    return { ...item, lastMessageTime, lastMessageLabel: lastMessageLabel(lastMessageTime, now) };
+  });
   const main = rows.filter((row) => row.main);
   const pinned = rows.filter((row) => row.pinned);
+  const recent = rows
+    .filter((row) => !row.main && !row.pinned)
+    .sort((a, b) => b.lastMessageTime - a.lastMessageTime || 0);
   return (
     <SelectionList
       label="Conversations"
@@ -72,7 +75,7 @@ export function ConversationList({
       sections={[
         ...(main.length ? [{ items: main }] : []),
         ...(pinned.length ? [{ label: 'Pinned', items: pinned }] : []),
-        { label: 'Recent', items: rows.filter((row) => !row.main && !row.pinned) },
+        { label: 'Recent', items: recent },
       ]}
       selectedId={selectedId}
       onSelect={onSelect}
