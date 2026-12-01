@@ -22,6 +22,7 @@ import { CloudApiKeyDialog, GeneralSettings } from './components/GeneralSettings
 import { MemoryView } from './components/MemoryView';
 import { OnboardingDialog } from './components/OnboardingDialog';
 import { PaneMessage } from './components/PaneMessage';
+import { RenameConversationDialog } from './components/RenameConversationDialog';
 import { SchedulesView } from './components/SchedulesView';
 import { SelectionList } from './components/SelectionList';
 import { SettingsView, type SettingsTab } from './components/SettingsView';
@@ -188,6 +189,15 @@ function Workspace({
     Record<string, ConversationAction>
   >({});
   const [changingConversation, setChangingConversation] = useState(false);
+  const [conversationMenu, setConversationMenu] = useState<{
+    id: string;
+    target: ContextMenuTarget;
+  }>();
+  const [renamingConversation, setRenamingConversation] = useState<{
+    agentId: string;
+    conversation: Conversation;
+  }>();
+  const [conversationTitles, setConversationTitles] = useState<Record<string, string>>({});
   const [conversationError, setConversationError] = useState<{
     agentId: string;
     message: string;
@@ -229,9 +239,14 @@ function Workspace({
       const details =
         updatedChats[item.id] ?? added.find(({ id, draft }) => draft && id === item.id) ?? item;
       const action = conversationChanges[item.id];
-      return { ...details, pinned: action ? action === 'pin' : item.pinned };
+      return {
+        ...details,
+        title: conversationTitles[item.id] ?? details.title,
+        pinned: action ? action === 'pin' : item.pinned,
+      };
     });
   const items = allConversations.filter(({ draft }) => !draft);
+  const menuConversation = conversationMenu && items.find(({ id }) => id === conversationMenu.id);
   const chatLoading =
     !needsKey &&
     (agent ? conversations.result.status === 'loading' : agents.result.status === 'loading');
@@ -585,6 +600,7 @@ function Workspace({
                   onAction={(id, action) => {
                     if (agent) void changeConversation(agent.id, id, action);
                   }}
+                  onContextMenu={(id, target) => setConversationMenu({ id, target })}
                   changing={changingConversation}
                   isBusy={(id) => Boolean(turns[id]?.busy)}
                 >
@@ -690,6 +706,34 @@ function Workspace({
         <CreateAgentDialog onCreate={createAgent} onClose={() => setAgentDialogOpen(false)} />
       )}
       {keyDialog}
+      {agent && conversationMenu && menuConversation && (
+        <ContextMenu
+          label={`Actions for ${menuConversation.title}`}
+          target={conversationMenu.target}
+          action={{
+            label: 'Rename conversation',
+            onSelect: () =>
+              setRenamingConversation({ agentId: agent.id, conversation: menuConversation }),
+          }}
+          onClose={() =>
+            setConversationMenu((open) => (open === conversationMenu ? undefined : open))
+          }
+        />
+      )}
+      {renamingConversation && (
+        <RenameConversationDialog
+          title={renamingConversation.conversation.title}
+          onClose={() => setRenamingConversation(undefined)}
+          onRename={async (title) => {
+            const {
+              agentId,
+              conversation: { id },
+            } = renamingConversation;
+            await api.renameConversation(agentId, id, title);
+            setConversationTitles((current) => ({ ...current, [id]: title }));
+          }}
+        />
+      )}
       {agentMenu && menuAgent && (
         <ContextMenu
           label={`Actions for ${menuAgent.name}`}
