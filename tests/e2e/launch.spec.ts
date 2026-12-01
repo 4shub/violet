@@ -1343,8 +1343,8 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
         buffer: Buffer.from('Violet attachment fixture.'),
       });
       await expect(window.getByRole('button', { name: 'Remove notes.txt' })).toBeVisible();
-      await window.locator('.transcript').evaluate(
-        (transcript, imageBytes) => {
+      const dropData = await window.evaluateHandle(
+        (imageBytes) => {
           const dataTransfer = new DataTransfer();
           dataTransfer.items.add(
             new File([new Uint8Array(imageBytes)], 'preview.png', { type: 'image/png' }),
@@ -1352,13 +1352,25 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
           dataTransfer.items.add(
             new File(['Violet dropped file fixture.'], 'dropped.txt', { type: 'text/plain' }),
           );
-          for (const type of ['dragover', 'drop']) {
-            const event = new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true });
-            if (transcript.dispatchEvent(event)) throw new Error(`Unaccepted file ${type}`);
-          }
+          return dataTransfer;
         },
         [...(await readFile('assets/app-icon/violet.png'))],
       );
+      const dropTarget = window.locator('.transcript');
+      const dropHint = window.getByRole('status').filter({ hasText: 'Drag an image to attach' });
+      await window.emulateMedia({ reducedMotion: 'no-preference' });
+      await dropTarget.dispatchEvent('dragenter', { dataTransfer: dropData });
+      await expect(dropHint).toBeVisible();
+      await expect(dropHint).toHaveCSS('animation-name', 'attachment-drop-fade-in');
+      await dropTarget.dispatchEvent('dragleave', { dataTransfer: dropData });
+      await expect(dropHint).toHaveCount(0);
+      await window.emulateMedia({ reducedMotion: 'reduce' });
+      await dropTarget.dispatchEvent('dragover', { dataTransfer: dropData });
+      await expect(dropHint).toBeVisible();
+      await expect(dropHint).toHaveCSS('animation-name', 'none');
+      await dropTarget.dispatchEvent('drop', { dataTransfer: dropData });
+      await dropData.dispose();
+      await expect(dropHint).toHaveCount(0);
       const attachments = window.getByRole('list', { name: 'Attachments' });
       const imagePreview = attachments.getByRole('img', { name: 'preview.png' });
       await expect
@@ -1378,7 +1390,12 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await expect(imageDialog).toBeHidden();
       await expect(previewButton).toBeFocused();
       await previewButton.press('Enter');
-      await imageDialog.getByRole('button', { name: 'Close image preview' }).click();
+      const closePreview = imageDialog.getByRole('button', { name: 'Close image preview' });
+      const closeBox = (await closePreview.boundingBox())!;
+      const iconBox = (await closePreview.locator('svg').boundingBox())!;
+      expect(iconBox.x + iconBox.width / 2).toBeCloseTo(closeBox.x + closeBox.width / 2);
+      expect(iconBox.y + iconBox.height / 2).toBeCloseTo(closeBox.y + closeBox.height / 2);
+      await closePreview.click();
       await expect(imageDialog).toBeHidden();
       const removeImage = attachments.getByRole('button', { name: 'Remove preview.png' });
       await composer.focus();

@@ -2314,6 +2314,40 @@ ul {
   padding: 4px 5px 0;
   list-style: none;
 }
+.attachment-drop-overlay {
+  position: fixed;
+  z-index: 5;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 12px;
+  background: color-mix(in srgb, var(--color-surface) 90%, transparent);
+  color: var(--color-accent-text);
+  font-size: var(--font-size-brand);
+  font-weight: var(--font-weight-semibold);
+  pointer-events: none;
+}
+.attachment-drop-overlay::before {
+  position: absolute;
+  inset: 12px;
+  border: 2px dashed var(--color-accent);
+  border-radius: var(--radius-large);
+  content: '';
+}
+@media (prefers-reduced-motion: no-preference) {
+  .attachment-drop-overlay {
+    animation: attachment-drop-fade-in 160ms ease-out;
+  }
+}
+@keyframes attachment-drop-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
 .composer-file {
   display: flex;
   align-items: center;
@@ -2332,6 +2366,8 @@ ul {
   white-space: nowrap;
 }
 .composer-file button {
+  display: grid;
+  place-items: center;
   flex: none;
   padding: 0 4px;
   border: 0;
@@ -2386,8 +2422,6 @@ ul {
   border-radius: var(--radius-round);
   background: var(--color-surface);
   color: var(--color-text);
-  font-size: 16px;
-  line-height: 1;
 }
 .composer-image-attachment .attachment-remove:hover {
   background: var(--color-hover);
@@ -2443,8 +2477,6 @@ ul {
   border-radius: var(--radius-round);
   background: var(--color-surface);
   color: var(--color-text);
-  font-size: 24px;
-  line-height: 1;
 }
 .composer-image-dialog > button:hover {
   background: var(--color-hover);
