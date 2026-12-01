@@ -1336,12 +1336,62 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
         )
         .toBeGreaterThan(0);
       await ollamaOption.click();
-      await window.locator('.composer input[type="file"]').setInputFiles({
+      const attachmentInput = window.locator('.composer input[type="file"]');
+      await attachmentInput.setInputFiles({
         name: 'notes.txt',
         mimeType: 'text/plain',
         buffer: Buffer.from('Violet attachment fixture.'),
       });
       await expect(window.getByRole('button', { name: 'Remove notes.txt' })).toBeVisible();
+      await window.locator('.transcript').evaluate(
+        (transcript, imageBytes) => {
+          const dataTransfer = new DataTransfer();
+          dataTransfer.items.add(
+            new File([new Uint8Array(imageBytes)], 'preview.png', { type: 'image/png' }),
+          );
+          dataTransfer.items.add(
+            new File(['Violet dropped file fixture.'], 'dropped.txt', { type: 'text/plain' }),
+          );
+          for (const type of ['dragover', 'drop']) {
+            const event = new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true });
+            if (transcript.dispatchEvent(event)) throw new Error(`Unaccepted file ${type}`);
+          }
+        },
+        [...(await readFile('assets/app-icon/violet.png'))],
+      );
+      const attachments = window.getByRole('list', { name: 'Attachments' });
+      const imagePreview = attachments.getByRole('img', { name: 'preview.png' });
+      await expect
+        .poll(() => imagePreview.evaluate((image: HTMLImageElement) => image.naturalWidth))
+        .toBeGreaterThan(0);
+      const imageBox = (await imagePreview.boundingBox())!;
+      const inputBox = (await composer.boundingBox())!;
+      expect(imageBox.width).toBeCloseTo(imageBox.height);
+      expect(imageBox.y + imageBox.height).toBeLessThan(inputBox.y);
+      const previewButton = attachments.getByRole('button', { name: 'Preview preview.png' });
+      await previewButton.click();
+      const imageDialog = window.getByRole('dialog', { name: 'Image preview: preview.png' });
+      await expect(imageDialog.getByRole('img', { name: 'preview.png' })).toBeVisible();
+      const windowWidth = await window.evaluate(() => innerWidth);
+      await expect(imageDialog).toHaveCSS('width', `${windowWidth}px`);
+      await window.keyboard.press('Escape');
+      await expect(imageDialog).toBeHidden();
+      await expect(previewButton).toBeFocused();
+      await previewButton.press('Enter');
+      await imageDialog.getByRole('button', { name: 'Close image preview' }).click();
+      await expect(imageDialog).toBeHidden();
+      const removeImage = attachments.getByRole('button', { name: 'Remove preview.png' });
+      await composer.focus();
+      await composer.hover();
+      await expect(removeImage).toHaveCSS('opacity', '0');
+      await imagePreview.hover();
+      await expect(removeImage).toHaveCSS('opacity', '1');
+      await composer.hover();
+      await removeImage.focus();
+      await expect(removeImage).toHaveCSS('opacity', '1');
+      await removeImage.press('Enter');
+      await expect(imagePreview).toHaveCount(0);
+      await expect(attachments.getByRole('button', { name: 'Remove notes.txt' })).toBeVisible();
       await composer.fill('Say hello.');
       await window.emulateMedia({ reducedMotion: 'no-preference' });
       await composer.press('Enter');
@@ -1375,6 +1425,7 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       });
       expect(downstreamRequest).toContain(`"model":"${alternateModel}"`);
       expect(downstreamRequest).toContain('Violet attachment fixture.');
+      expect(downstreamRequest).toContain('Violet dropped file fixture.');
       await expect(window.getByRole('button', { name: 'Stop response' })).toHaveCount(0);
       await expect(thinking).toHaveCount(0);
       await expect(window.getByRole('meter', { name: 'Subscription remaining' })).toHaveCount(0);

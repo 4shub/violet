@@ -2108,7 +2108,7 @@ ul {
 .attachment-button:hover:not(:disabled),
 .composer-icon-button:hover:not(:disabled),
 .model-button:hover:not(:disabled),
-.composer-attachments button:hover {
+.composer-file button:hover {
   background: var(--color-hover);
 }
 .attachment-button:disabled,
@@ -2308,11 +2308,13 @@ ul {
 .composer-attachments {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  padding: 0;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 4px 5px 0;
   list-style: none;
 }
-.composer-attachments li {
+.composer-file {
   display: flex;
   align-items: center;
   min-width: 0;
@@ -2324,18 +2326,128 @@ ul {
   color: var(--color-text);
   font-size: var(--font-size-small);
 }
-.composer-attachments li span {
+.composer-file > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.composer-attachments button {
+.composer-file button {
   flex: none;
   padding: 0 4px;
   border: 0;
   border-radius: var(--radius-small);
   background: transparent;
   color: var(--color-muted);
+}
+.composer-image-attachment {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 72px;
+  aspect-ratio: 1;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-medium);
+  background: var(--color-hover);
+}
+.composer-image-open {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: zoom-in;
+}
+.composer-image-open > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+.composer-image-attachment > span {
+  max-width: 100%;
+  padding: 4px;
+  overflow: hidden;
+  font-size: var(--font-size-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-image-attachment .attachment-remove {
+  position: absolute;
+  inset-block-start: -4px;
+  inset-inline-end: -4px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-round);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 16px;
+  line-height: 1;
+}
+.composer-image-attachment .attachment-remove:hover {
+  background: var(--color-hover);
+}
+@media (hover: hover) {
+  .composer-image-attachment:not(:hover):not(:focus-within) .attachment-remove {
+    opacity: 0;
+    transform: translate(-2px, 2px) scale(0.82);
+    pointer-events: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .composer-image-attachment .attachment-remove {
+    transition:
+      opacity 140ms ease,
+      transform 140ms ease,
+      background-color 140ms ease;
+  }
+}
+.composer-image-dialog {
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: clamp(28px, 5vw, 72px);
+  border: 0;
+  background: transparent;
+}
+.composer-image-dialog::backdrop {
+  background: rgb(0 0 0 / 88%);
+}
+.composer-image-dialog > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+.composer-image-dialog > button {
+  position: absolute;
+  inset-block-start: 16px;
+  inset-inline-end: 16px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-round);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 24px;
+  line-height: 1;
+}
+.composer-image-dialog > button:hover {
+  background: var(--color-hover);
 }
 .send-button {
   display: grid;
