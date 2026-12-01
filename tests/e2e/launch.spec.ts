@@ -227,7 +227,7 @@ test('starts bundled Letta with an isolated renderer and a fresh profile', async
     await expect(juniper.locator('.avatar-art svg')).toBeVisible();
     const agentTooltip = window.getByRole('tooltip', { name: 'Juniper', exact: true });
     await juniper.hover();
-    expect(await agentTooltip.isVisible()).toBe(true);
+    await expect(agentTooltip).toBeVisible();
     await addAgent.hover();
     await expect(agentTooltip).toBeHidden();
     await addAgent.focus();
