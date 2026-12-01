@@ -45,7 +45,14 @@ export function useTurns(api: ChatApi) {
         running.current.delete(id);
         const { messages, error, conversation } = result;
         setTurns((current) => ({ ...current, [id]: { agentId, busy: false, messages, error } }));
-        if (conversation) setUpdatedChats((current) => ({ ...current, [id]: conversation }));
+        if (conversation) {
+          setUpdatedChats((current) => ({
+            ...current,
+            [id]: conversation.main
+              ? { ...conversation, model: conversation.model ?? current[id]?.model }
+              : conversation,
+          }));
+        }
       },
       (error: unknown) => {
         running.current.delete(id);

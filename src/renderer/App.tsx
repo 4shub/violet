@@ -1,4 +1,5 @@
 import { useId, useMemo, useRef, useState } from 'react';
+import { mainChat } from '../shared/chat';
 import type {
   Agent,
   ChatApi,
@@ -96,6 +97,7 @@ export function App({ api = chat }: { api?: ChatApi }) {
     <AgentAvatarLoader value={workspaceApi.getAgentAvatar}>
       <Workspace
         key={environment === 'cloud' ? (cloudId ?? 'cloud-setup') : 'local'}
+        preferenceScope={environment === 'cloud' ? `cloud:${cloudId ?? 'setup'}` : 'local'}
         api={workspaceApi}
         environment={environment}
         connectionType={connectionType}
@@ -143,6 +145,7 @@ export function App({ api = chat }: { api?: ChatApi }) {
 }
 
 function Workspace({
+  preferenceScope,
   api,
   environment,
   connectionType,
@@ -155,6 +158,7 @@ function Workspace({
   onAddKey,
   keyDialog,
 }: {
+  preferenceScope: string;
   api: ChatApi;
   environment: Environment;
   connectionType: ConnectionType;
@@ -183,6 +187,15 @@ function Workspace({
   const [favoriteError, setFavoriteError] = useState('');
   const [photoNotice, setPhotoNotice] = useState<{ agentId: string; message: string }>();
   const [selectedChats, setSelectedChats] = useState<Record<string, string>>({});
+  const mainChatPreferenceKey = `violet:hidden-main-chats:${preferenceScope}`;
+  const [hiddenMainChats, setHiddenMainChats] = useState<ReadonlySet<string>>(() => {
+    try {
+      const value: unknown = JSON.parse(localStorage.getItem(mainChatPreferenceKey) ?? '[]');
+      return new Set(Array.isArray(value) ? value.filter((id) => typeof id === 'string') : []);
+    } catch {
+      return new Set();
+    }
+  });
   const [created, setCreated] = useState<Record<string, Conversation[]>>({});
   const [creation, setCreation] = useState<{ agentId: string; error?: string }>();
   const [conversationChanges, setConversationChanges] = useState<
@@ -234,7 +247,7 @@ function Workspace({
     ...added.filter((item) => !saved.some(({ id }) => id === item.id)),
     ...saved,
   ]
-    .filter(({ id }) => conversationChanges[id] !== 'archive')
+    .filter(({ id, main }) => !main && conversationChanges[id] !== 'archive')
     .map((item) => {
       const details =
         updatedChats[item.id] ?? added.find(({ id, draft }) => draft && id === item.id) ?? item;
@@ -246,15 +259,24 @@ function Workspace({
       };
     });
   const items = allConversations.filter(({ draft }) => !draft);
-  const menuConversation = conversationMenu && items.find(({ id }) => id === conversationMenu.id);
+  const main =
+    agent && !hiddenMainChats.has(agent.id)
+      ? (updatedChats[agent.id] ?? saved.find((item) => item.main) ?? mainChat(agent.id))
+      : undefined;
+  const menuConversation =
+    conversationMenu &&
+    (main?.id === conversationMenu.id ? main : items.find(({ id }) => id === conversationMenu.id));
   const chatLoading =
     !needsKey &&
     (agent ? conversations.result.status === 'loading' : agents.result.status === 'loading');
   const showConversationSkeleton = chatLoading && items.length === 0;
   const targetId = navigation.current?.conversationId ?? (agent && selectedChats[agent.id]);
   const conversation =
-    allConversations.find(({ id }) => id === targetId) ??
-    allConversations.find(({ draft }) => !draft);
+    main && main.id === targetId
+      ? main
+      : (allConversations.find(({ id }) => id === targetId) ??
+        items[0] ??
+        (chatLoading ? undefined : main));
   const scheduleId = navigation.current?.scheduleId;
   const location = agent && {
     agentId: agent.id,
@@ -263,6 +285,13 @@ function Workspace({
     scheduleId,
   };
   const creationError = creation?.agentId === agent?.id ? creation?.error : undefined;
+
+  function toggleMainChat(agentId: string) {
+    const next = new Set(hiddenMainChats);
+    if (!next.delete(agentId)) next.add(agentId);
+    localStorage.setItem(mainChatPreferenceKey, JSON.stringify([...next]));
+    setHiddenMainChats(next);
+  }
 
   function visit(target: Destination) {
     if (
@@ -468,9 +497,7 @@ function Workspace({
               workingAgents.has(item.id) ? 'Working on a conversation' : undefined
             }
             renderItem={(item) => <Avatar agent={item} working={workingAgents.has(item.id)} />}
-            onItemContextMenu={
-              cloud ? (item, target) => setAgentMenu({ agentId: item.id, target }) : undefined
-            }
+            onItemContextMenu={(item, target) => setAgentMenu({ agentId: item.id, target })}
           >
             <button
               type="button"
@@ -592,7 +619,7 @@ function Workspace({
                 <ConversationListSkeleton />
               ) : (
                 <ConversationList
-                  items={items}
+                  items={main ? [main, ...items] : items}
                   selectedId={view ? undefined : conversation?.id}
                   onSelect={(conversationId) => {
                     if (agent) visit({ agentId: agent.id, conversationId });
@@ -600,6 +627,7 @@ function Workspace({
                   onAction={(id, action) => {
                     if (agent) void changeConversation(agent.id, id, action);
                   }}
+                  onHideMainChat={toggleMainChat}
                   onContextMenu={(id, target) => setConversationMenu({ id, target })}
                   changing={changingConversation}
                   isBusy={(id) => Boolean(turns[id]?.busy)}
@@ -634,7 +662,7 @@ function Workspace({
         )}
         {agent && conversation ? (
           <ChatPane
-            key={conversation.id}
+            key={`chat:${conversation.id}`}
             agent={agent}
             conversation={conversation}
             listMessages={api.listMessages}
@@ -710,11 +738,15 @@ function Workspace({
         <ContextMenu
           label={`Actions for ${menuConversation.title}`}
           target={conversationMenu.target}
-          action={{
-            label: 'Rename conversation',
-            onSelect: () =>
-              setRenamingConversation({ agentId: agent.id, conversation: menuConversation }),
-          }}
+          actions={[
+            menuConversation.main
+              ? { label: 'Hide Main Chat', onSelect: () => toggleMainChat(agent.id) }
+              : {
+                  label: 'Rename conversation',
+                  onSelect: () =>
+                    setRenamingConversation({ agentId: agent.id, conversation: menuConversation }),
+                },
+          ]}
           onClose={() =>
             setConversationMenu((open) => (open === conversationMenu ? undefined : open))
           }
@@ -738,11 +770,23 @@ function Workspace({
         <ContextMenu
           label={`Actions for ${menuAgent.name}`}
           target={agentMenu.target}
-          action={{
-            label: isFavorite(menuAgent) ? 'Unfavorite' : 'Favorite',
-            disabled: pendingFavorites.has(menuAgent.id),
-            onSelect: () => void changeFavorite(menuAgent),
-          }}
+          actions={[
+            ...(cloud
+              ? [
+                  {
+                    label: isFavorite(menuAgent) ? 'Unfavorite' : 'Favorite',
+                    disabled: pendingFavorites.has(menuAgent.id),
+                    onSelect: () => void changeFavorite(menuAgent),
+                  },
+                ]
+              : []),
+            {
+              label: hiddenMainChats.has(menuAgent.id)
+                ? 'Show agent main chat'
+                : 'Hide agent main chat',
+              onSelect: () => toggleMainChat(menuAgent.id),
+            },
+          ]}
           onClose={() => setAgentMenu((open) => (open === agentMenu ? undefined : open))}
         />
       )}

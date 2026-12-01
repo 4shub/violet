@@ -1,4 +1,5 @@
 import {
+  mainChat,
   messagePreview,
   type Agent,
   type ChatApi,
@@ -214,8 +215,17 @@ function activityStages(turnId: string) {
 
 export function createDemoChat(scenario: Scenario): ChatApi {
   const workspaceAgents = scenario === 'empty' ? [] : [...agents];
-  const chats = scenario === 'agents' ? [] : [...conversations];
+  const chats = [
+    ...workspaceAgents.map(({ id }) => ({
+      ...mainChat(id, id === 'atlas' && scenario !== 'agents' ? minutesAgo(25) : null),
+      agentId: id,
+    })),
+    ...(scenario === 'agents' ? [] : conversations),
+  ];
   const history = new Map<string, Message[]>();
+  if (scenario !== 'agents' && workspaceAgents.some(({ id }) => id === 'atlas')) {
+    history.set('atlas', sample.slice(0, 1));
+  }
   if (scenario === 'populated') history.set('release', sample);
   if (scenario === 'longChat') history.set('release', [...activitySample, ...longHistory]);
   if (scenario === 'chatActivity') history.set('release', activitySample);
@@ -333,6 +343,7 @@ export function createDemoChat(scenario: Scenario): ChatApi {
       if (scenario === 'error') return Promise.reject(new Error('The local App Server stopped.'));
       const agent = { ...input, id: `agent-${++sequence}` };
       workspaceAgents.unshift(agent);
+      chats.push({ ...mainChat(agent.id), agentId: agent.id });
       return Promise.resolve({ agent });
     },
     listConversations: (agentId) => {
