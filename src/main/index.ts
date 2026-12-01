@@ -1,6 +1,15 @@
-import { app, BrowserWindow, nativeTheme, shell } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  ipcMain,
+  Menu,
+  nativeTheme,
+  shell,
+  type IpcMainInvokeEvent,
+} from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { contextMenuChannel, type ContextMenuRequest } from '../shared/context-menu';
 import { externalWebUrl } from '../shared/external-url';
 import { registerChatIpc } from './chat-ipc';
 import { LocalRuntime } from './local-runtime';
@@ -81,9 +90,42 @@ function openWindow() {
 }
 
 void app.whenReady().then(() => {
-  registerChatIpc(runtime, (event) => {
+  function isTrusted(event: IpcMainInvokeEvent) {
     const frame = event.senderFrame;
     return Boolean(frame && frame === event.sender.mainFrame && frame.url === rendererUrl);
+  }
+  registerChatIpc(runtime, isTrusted);
+  ipcMain.handle(contextMenuChannel, (event, request: ContextMenuRequest) => {
+    if (!isTrusted(event)) throw new Error('Unknown context menu client.');
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window) return;
+    if (
+      !Number.isFinite(request?.x) ||
+      !Number.isFinite(request.y) ||
+      !Array.isArray(request.items) ||
+      !request.items.length ||
+      request.items.some((item) => typeof item?.label !== 'string')
+    ) {
+      throw new Error('Invalid context menu.');
+    }
+
+    const zoom = event.sender.getZoomFactor();
+    return new Promise<number | undefined>((resolve) => {
+      const menu = Menu.buildFromTemplate(
+        request.items.map(({ label, disabled }, index) => ({
+          label,
+          enabled: disabled !== true,
+          click: () => resolve(index),
+        })),
+      );
+      menu.popup({
+        window,
+        x: Math.round(request.x * zoom),
+        y: Math.round(request.y * zoom),
+        // AppKit can close the menu before dispatching the selected item's action.
+        callback: () => setImmediate(() => resolve(undefined)),
+      });
+    });
   });
   openWindow();
   app.on('activate', () => {

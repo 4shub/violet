@@ -6,6 +6,7 @@ import {
   type ProviderConnection,
 } from '../shared/chat';
 import { createChatApi } from '../shared/chat-api';
+import type { ContextMenuRequest } from '../shared/context-menu';
 import type { ScheduleAction, ScheduleInput } from '../shared/schedules';
 
 declare global {
@@ -19,6 +20,7 @@ declare global {
       ): () => void;
     };
     violetPlatform?: string;
+    violetContextMenu?: (request: ContextMenuRequest) => Promise<number | undefined>;
   }
 }
 

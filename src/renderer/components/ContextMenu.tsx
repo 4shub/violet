@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react';
 
 export interface ContextMenuTarget {
   anchor: HTMLButtonElement;
@@ -18,6 +18,45 @@ export function ContextMenu({
   onClose: () => void;
 }) {
   const menu = useRef<HTMLDivElement>(null);
+  const openDesktopMenu = window.violetContextMenu;
+
+  const selectDesktopItem = useEffectEvent(
+    async (
+      open: NonNullable<typeof openDesktopMenu>,
+      { anchor, x, y }: ContextMenuTarget,
+      isCurrent: () => boolean,
+    ) => {
+      let index: number | undefined;
+      try {
+        index = await open({
+          x,
+          y,
+          items: actions.map(({ label, disabled }) => ({ label, disabled })),
+        });
+      } catch (error) {
+        console.error('Could not open the context menu', error);
+      }
+      if (!isCurrent()) return;
+      onClose();
+      const action = index === undefined ? undefined : actions[index];
+      if (action && !action.disabled) {
+        anchor.focus();
+        action.onSelect();
+      }
+    },
+  );
+
+  useEffect(() => {
+    if (!openDesktopMenu) return;
+    let current = true;
+    // Defer the popup so React's development effect replay opens it only once.
+    queueMicrotask(() => {
+      if (current) void selectDesktopItem(openDesktopMenu, target, () => current);
+    });
+    return () => {
+      current = false;
+    };
+  }, [openDesktopMenu, target]);
 
   useLayoutEffect(() => {
     const element = menu.current;
@@ -29,6 +68,8 @@ export function ContextMenu({
     (element.querySelector<HTMLButtonElement>('button:not(:disabled)') ?? element).focus();
   }, [target]);
 
+  if (openDesktopMenu) return null;
+
   return (
     <div
       ref={menu}
@@ -36,7 +77,7 @@ export function ContextMenu({
       popover="auto"
       role="menu"
       aria-label={label}
-      className="action-menu context-menu"
+      className="context-menu"
       onToggle={(event) => {
         if (event.newState === 'closed') onClose();
       }}
@@ -53,7 +94,13 @@ export function ContextMenu({
           const index = items.findIndex((item) => item === document.activeElement);
           const direction = event.key === 'ArrowDown' ? 1 : -1;
           event.preventDefault();
-          items[(index + direction + items.length) % items.length]?.focus();
+          if (items.length) {
+            const next =
+              index < 0 && direction < 0
+                ? items.length - 1
+                : (index + direction + items.length) % items.length;
+            items[next]?.focus();
+          }
         }
       }}
     >

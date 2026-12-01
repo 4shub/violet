@@ -3,8 +3,13 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { LettaCodeSession } from '@letta-ai/letta-agent-sdk';
-import { _electron as electron, expect, test as base } from '@playwright/test';
-import type { BrowserWindow, OpenDialogOptions } from 'electron';
+import {
+  _electron as electron,
+  expect,
+  test as base,
+  type ElectronApplication,
+} from '@playwright/test';
+import type { BrowserWindow, Menu, OpenDialogOptions } from 'electron';
 import { channels } from '../../src/shared/chat';
 
 const model = 'violet-fixture:latest';
@@ -54,6 +59,38 @@ function launch(profile: string, env = profileEnv(profile)) {
     chromiumSandbox: true,
     env,
   });
+}
+
+async function captureContextMenu(desktop: ElectronApplication) {
+  // Playwright drives the renderer and cannot click items in an Electron popup.
+  const popup = await desktop.evaluateHandle(({ Menu }) => {
+    let open: { menu: Menu; close?: () => void } | undefined;
+    Menu.prototype.popup = function (this: Menu, options) {
+      open = { menu: this, close: options?.callback };
+    };
+    return {
+      labels: () => open?.menu.items.map(({ label }) => label) ?? [],
+      close(label?: string) {
+        if (!open) throw new Error('No context menu is open.');
+        open.close?.();
+        if (label) {
+          const item = open.menu.items.find((candidate) => candidate.label === label);
+          if (!item?.enabled) throw new Error(`Menu item "${label}" is unavailable.`);
+          (item.click as () => void)();
+        }
+        open = undefined;
+      },
+    };
+  });
+  const labels = () => popup.evaluate((menu) => menu.labels());
+  return {
+    labels,
+    async choose(label: string) {
+      await expect.poll(labels).toContain(label);
+      await popup.evaluate((menu, item) => menu.close(item), label);
+    },
+    dismiss: () => popup.evaluate((menu) => menu.close()),
+  };
 }
 
 test('completes first-launch onboarding and remembers the Local choice', async ({ profile }) => {
@@ -223,6 +260,7 @@ test('starts bundled Letta with an isolated renderer and a fresh profile', async
 
   const reopened = await launch(profile);
   try {
+    const contextMenu = await captureContextMenu(reopened);
     const window = await reopened.firstWindow();
     const juniper = window.getByRole('button', { name: 'Juniper', exact: true });
     await juniper.click();
@@ -233,10 +271,10 @@ test('starts bundled Letta with an isolated renderer and a fresh profile', async
     const main = window.getByRole('button', { name: 'Main Chat', exact: true });
     await expect(main).toHaveCount(0);
     await juniper.click({ button: 'right' });
-    await window.getByRole('menuitem', { name: 'Show agent main chat' }).click();
+    await contextMenu.choose('Show agent main chat');
     await expect(main).toBeVisible();
     await juniper.click({ button: 'right' });
-    await window.getByRole('menuitem', { name: 'Hide agent main chat' }).click();
+    await contextMenu.choose('Hide agent main chat');
     await expect(main).toHaveCount(0);
   } finally {
     await reopened.close();
@@ -248,6 +286,7 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
 }) => {
   const desktop = await launch(profile);
   try {
+    const contextMenu = await captureContextMenu(desktop);
     const { home, directory } = await desktop.evaluate(
       ({ app, dialog, nativeImage, safeStorage }) => {
         const agentId = 'agent-a3427b23-82d0-4e58-a231-a42381911210';
@@ -857,9 +896,7 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
 
     const juniper = cloudAgents.getByRole('button', { name: 'Cloud Juniper', exact: true });
     await juniper.click({ button: 'right' });
-    const actions = window.getByRole('menu', { name: 'Actions for Cloud Juniper' });
-    await expect(actions).toHaveCSS('backdrop-filter', 'blur(18px)');
-    await actions.getByRole('menuitem', { name: 'Unfavorite', exact: true }).click();
+    await contextMenu.choose('Unfavorite');
     await expect(cloudAgents.getByRole('button').first()).toHaveAccessibleName(
       'Cloud Older Favorite',
     );
@@ -882,21 +919,17 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
     );
     await showOtherAgents.click();
     await juniper.press('Shift+F10');
-    await actions.getByRole('menuitem', { name: 'Favorite', exact: true }).click();
+    await contextMenu.choose('Favorite');
     await expect(cloudAgents.getByRole('button').nth(1)).toHaveAccessibleName('Cloud Juniper');
     await juniper.click({ button: 'right' });
-    await expect(actions.getByRole('menuitem', { name: 'Unfavorite', exact: true })).toBeVisible();
-    await window.keyboard.press('Escape');
-    await expect(actions).toBeHidden();
+    await expect.poll(contextMenu.labels).toContain('Unfavorite');
+    await contextMenu.dismiss();
     await hideOtherAgents.click();
     await juniper.click({ button: 'right' });
-    await actions.getByRole('menuitem', { name: 'Unfavorite', exact: true }).click();
+    await contextMenu.choose('Unfavorite');
     const older = cloudAgents.getByRole('button', { name: 'Cloud Older Favorite', exact: true });
     await older.click({ button: 'right' });
-    await window
-      .getByRole('menu', { name: 'Actions for Cloud Older Favorite' })
-      .getByRole('menuitem', { name: 'Unfavorite', exact: true })
-      .click();
+    await contextMenu.choose('Unfavorite');
     await expect(recentAgent).toBeVisible();
     await expect(juniper).toBeVisible();
     await expect(older).toBeVisible();
@@ -906,7 +939,7 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
     await conversationList
       .getByRole('button', { name: 'Cloud history', exact: true })
       .press('Shift+F10');
-    await window.getByRole('menuitem', { name: 'Rename conversation' }).click();
+    await contextMenu.choose('Rename conversation');
     const renameCloudChat = window.getByRole('dialog', { name: 'Rename conversation' });
     await renameCloudChat.getByRole('textbox', { name: 'Conversation title' }).fill('Cloud notes');
     await renameCloudChat.getByRole('button', { name: 'Rename', exact: true }).click();
@@ -1143,6 +1176,7 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
 
     const desktop = await launch(profile, env);
     try {
+      const contextMenu = await captureContextMenu(desktop);
       const window = await desktop.firstWindow();
       const rail = window.getByRole('navigation', { name: 'Agents' });
       const atlas = rail.getByRole('button', { name: 'Atlas' });
@@ -1571,7 +1605,7 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await original.click();
       await expect(window.getByRole('heading', { name: 'Trip notes', exact: true })).toBeVisible();
       await original.click({ button: 'right' });
-      await window.getByRole('menuitem', { name: 'Rename conversation' }).click();
+      await contextMenu.choose('Rename conversation');
       const rename = window.getByRole('dialog', { name: 'Rename conversation' });
       const title = rename.getByRole('textbox', { name: 'Conversation title' });
       await expect(title).toHaveValue('Trip notes');
@@ -1621,11 +1655,8 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
         await main.click();
         await expect(window.getByText('Say hello in Main Chat.', { exact: true })).toBeVisible();
         await main.click({ button: 'right' });
-        const mainMenu = window.getByRole('menu', { name: 'Actions for Main Chat' });
-        await expect(mainMenu.getByRole('menuitem', { name: 'Rename conversation' })).toHaveCount(
-          0,
-        );
-        await mainMenu.getByRole('menuitem', { name: 'Hide Main Chat' }).click();
+        await expect.poll(contextMenu.labels).toEqual(['Hide Main Chat']);
+        await contextMenu.choose('Hide Main Chat');
         await expect(main).toHaveCount(0);
         await lyra.click();
         await expect(main).toBeVisible();
