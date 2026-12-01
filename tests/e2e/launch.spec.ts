@@ -1520,19 +1520,17 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
         buffer: Buffer.from('Violet attachment fixture.'),
       });
       await expect(window.getByRole('button', { name: 'Remove notes.txt' })).toBeVisible();
-      const dropData = await window.evaluateHandle(
-        (imageBytes) => {
-          const dataTransfer = new DataTransfer();
-          dataTransfer.items.add(
-            new File([new Uint8Array(imageBytes)], 'preview.png', { type: 'image/png' }),
-          );
-          dataTransfer.items.add(
-            new File(['Violet dropped file fixture.'], 'dropped.txt', { type: 'text/plain' }),
-          );
-          return dataTransfer;
-        },
-        [...(await readFile('assets/app-icon/violet.png'))],
-      );
+      const imageBytes = [...(await readFile('assets/app-icon/violet.png'))];
+      const dropData = await window.evaluateHandle((imageBytes) => {
+        const dataTransfer = new DataTransfer();
+        dataTransfer.items.add(
+          new File([new Uint8Array(imageBytes)], 'preview.png', { type: 'image/png' }),
+        );
+        dataTransfer.items.add(
+          new File(['Violet dropped file fixture.'], 'dropped.txt', { type: 'text/plain' }),
+        );
+        return dataTransfer;
+      }, imageBytes);
       const dropTarget = window.locator('.transcript');
       const dropHint = window.getByRole('status').filter({ hasText: 'Drag an image to attach' });
       await window.emulateMedia({ reducedMotion: 'no-preference' });
@@ -1587,6 +1585,23 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await expect(imagePreview).toHaveCount(0);
       await expect(attachments.getByRole('button', { name: 'Remove notes.txt' })).toBeVisible();
       await composer.fill('Say hello.');
+      const usedDefaultPaste = await composer.evaluate((textarea, bytes) => {
+        const clipboardData = new DataTransfer();
+        clipboardData.setData('text/plain', 'Clipboard text');
+        const paste = () =>
+          textarea.dispatchEvent(
+            new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }),
+          );
+        const text = paste();
+        clipboardData.items.add(new File([new Uint8Array(bytes)], 'image', { type: 'image/png' }));
+        return { text, image: paste() };
+      }, imageBytes);
+      expect(usedDefaultPaste).toEqual({ text: true, image: false });
+      const pastedImage = attachments.getByRole('img', { name: 'pasted-image.png' });
+      await expect
+        .poll(() => pastedImage.evaluate((image: HTMLImageElement) => image.naturalWidth))
+        .toBeGreaterThan(0);
+      await expect(composer).toHaveValue('Say hello.');
       await window.emulateMedia({ reducedMotion: 'no-preference' });
       await composer.press('Enter');
       const thinking = window.getByRole('status').filter({ hasText: 'Thinking…' });
@@ -1620,6 +1635,7 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       expect(downstreamRequest).toContain(`"model":"${alternateModel}"`);
       expect(downstreamRequest).toContain('Violet attachment fixture.');
       expect(downstreamRequest).toContain('Violet dropped file fixture.');
+      expect(downstreamRequest).toContain('Attachment: pasted-image.png');
       await expect(window.getByRole('button', { name: 'Stop response' })).toHaveCount(0);
       await expect(thinking).toHaveCount(0);
       await expect(window.getByRole('meter', { name: 'Subscription remaining' })).toHaveCount(0);
