@@ -531,6 +531,13 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
                   date: '2026-01-01T00:00:00Z',
                 },
                 {
+                  id: 'saved-skill',
+                  message_type: 'user_message',
+                  content:
+                    '<skill_content name="letta-guide">\nRead the Letta guide.\n<skill_resources>\nguide.md\n</skill_resources>\n</skill_content>\n\nCheck the documentation.',
+                  date: '2025-12-31T23:59:59.500Z',
+                },
+                {
                   id: 'saved-tool-result',
                   message_type: 'tool_return_message',
                   tool_call_id: 'saved-tool',
@@ -783,6 +790,17 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
       'href',
       'https://example.com/reference',
     );
+    const skill = transcript.locator('details').filter({ hasText: 'Used Skill: letta-guide' });
+    const skillSummary = skill.locator('summary');
+    await expect(skillSummary).toHaveText('Used Skill: letta-guide');
+    await expect(transcript.getByText('Check the documentation.')).toBeVisible();
+    await expect(skill).toHaveJSProperty('open', false);
+    await skillSummary.press('Enter');
+    await expect(skill).toHaveJSProperty('open', true);
+    await expect(skill.locator('pre')).toContainText('<skill_resources>');
+    await expect(skill.locator('pre')).toBeVisible();
+    await skillSummary.click();
+    await expect(skill).toHaveJSProperty('open', false);
     await transcript.getByText('Thought for 1 second', { exact: true }).click();
     await expect(transcript.getByText('Look up the document.')).toBeVisible();
     const savedWork = transcript.locator('.message-activity').filter({ hasText: 'get_document' });

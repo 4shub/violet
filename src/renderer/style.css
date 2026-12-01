@@ -2051,21 +2051,28 @@ ul {
   color: var(--color-muted);
   font-size: var(--font-size-detail);
 }
-.tool-call {
+:is(.tool-call, .skill-card) {
   min-width: 0;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-medium);
 }
+.skill-card {
+  margin-inline-start: calc(var(--avatar-size-small) + 10px);
+  font-size: var(--font-size-detail);
+}
+.skill-card + :is(.skill-card, .message) {
+  margin-block-start: var(--message-gap);
+}
 .message-activity > summary,
-.tool-call > summary {
+:is(.tool-call, .skill-card) > summary {
   cursor: pointer;
   overflow-wrap: anywhere;
 }
-.tool-call > summary {
+:is(.tool-call, .skill-card) > summary {
   padding: 5px 8px;
   color: var(--color-muted);
 }
-.message-activity summary:focus-visible {
+:is(.message-activity, .skill-card) summary:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
   border-radius: var(--radius-medium);
@@ -2085,7 +2092,7 @@ ul {
   border-inline-start: 1px solid var(--color-border);
   color: var(--color-text);
 }
-.tool-call > .message-activity-body {
+:is(.tool-call, .skill-card) > .message-activity-body {
   padding: 8px 10px 10px;
   border-top: 1px solid var(--color-border);
   color: var(--color-text);
@@ -2095,7 +2102,7 @@ ul {
   color: var(--color-muted);
   font-weight: var(--font-weight-semibold);
 }
-.tool-call .message-activity-body > pre {
+:is(.tool-call, .skill-card) .message-activity-body > pre {
   max-height: 12rem;
   margin: 4px 0 0;
   padding: 6px 8px;
@@ -2104,6 +2111,9 @@ ul {
   background: var(--color-header);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.skill-card .message-activity-body > pre {
+  margin: 0;
 }
 .tool-call .message-activity-body > pre + p {
   margin-top: 8px;

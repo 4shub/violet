@@ -103,6 +103,61 @@ function ToolCall({
   );
 }
 
+const skillContent =
+  /^<skill_content\s+name="([^"]+)"\s*>([\s\S]*?)<\/skill_content>(?:[ \t]*\r?\n)*/;
+
+function ChatMessage({
+  message,
+  agent,
+  expanded,
+  onToggle,
+}: {
+  message: Extract<Message, { text: string }>;
+  agent: Agent;
+  expanded: ReadonlySet<string>;
+  onToggle: (id: string, open: boolean) => void;
+}) {
+  const { role } = message;
+  let { text } = message;
+  const cards: ReactNode[] = [];
+  for (let match = skillContent.exec(text); match; match = skillContent.exec(text)) {
+    const [block, name = '', content = ''] = match;
+    const key = `skill:${message.id}:${cards.length}`;
+    const skillName = name
+      .replaceAll('&quot;', '"')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&amp;', '&');
+    cards.push(
+      <ActivityDisclosure
+        key={key}
+        className="skill-card"
+        expanded={expanded.has(key)}
+        onToggle={(open) => onToggle(key, open)}
+        label={`Used Skill: ${skillName}`}
+      >
+        <pre>{content.replace(/^\r?\n|\r?\n$/g, '')}</pre>
+      </ActivityDisclosure>,
+    );
+    text = text.slice(block.length);
+  }
+
+  return (
+    <>
+      {cards}
+      {(!cards.length || text.trim()) && (
+        <article className={`message message-${role}`}>
+          {role === 'assistant' && <Avatar agent={agent} small />}
+          <div>
+            <div className="message-author">{role === 'user' ? 'You' : agent.name}</div>
+            <MessageMarkdown text={text} />
+          </div>
+        </article>
+      )}
+    </>
+  );
+}
+
 function elapsedTime(
   startedAt: number | undefined,
   finishedAt: number | undefined,
@@ -304,13 +359,12 @@ function MessageWindow({
                   </article>
                 ) : (
                   <>
-                    <article className={`message message-${role}`}>
-                      {role === 'assistant' && <Avatar agent={agent} small />}
-                      <div>
-                        <div className="message-author">{role === 'user' ? 'You' : agent.name}</div>
-                        <MessageMarkdown text={message.text} />
-                      </div>
-                    </article>
+                    <ChatMessage
+                      message={message}
+                      agent={agent}
+                      expanded={expanded}
+                      onToggle={onToggle}
+                    />
                     {busy && last && role === 'user' && (
                       <p className="message-activity transcript-thinking" role="status">
                         Thinking…
