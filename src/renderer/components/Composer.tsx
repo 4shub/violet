@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type FormEvent,
+} from 'react';
 import {
   attachmentLimits,
   attachmentMediaType,
@@ -243,6 +251,19 @@ export function Composer({
     }
   }
 
+  function pasteImages(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const images = Array.from(event.clipboardData.files).flatMap((file) => {
+      const name = `pasted-image.${file.type.slice('image/'.length)}`;
+      if (!file.type.startsWith('image/') || attachmentMediaType(name) !== file.type) return [];
+      return attachmentMediaType(file.name) === file.type
+        ? [file]
+        : [new File([file], name, { type: file.type })];
+    });
+    if (!images.length) return;
+    event.preventDefault();
+    void addFiles(images);
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canSend) return;
@@ -300,6 +321,7 @@ export function Composer({
         maxLength={32_000}
         rows={1}
         disabled={disabled}
+        onPaste={pasteImages}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault();
