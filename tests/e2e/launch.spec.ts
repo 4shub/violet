@@ -964,6 +964,87 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
   }
 });
 
+test('shows the installed version and available updates in General Settings', async ({
+  profile,
+}) => {
+  const desktop = await launch(profile);
+  try {
+    const window = await desktop.firstWindow();
+    const release = await desktop.evaluateHandle(({ app, net }) => {
+      const installed = app.getVersion();
+      const newer = `${Number(installed.split('.')[0]) + 1}.0.0`;
+      const assetName = `Violet-${process.platform}-${process.arch}-${newer}.zip`;
+      const fetch = net.fetch.bind(net);
+      let response = () => new Response(null, { status: 503 });
+      net.fetch = (input, init) =>
+        input === 'https://api.github.com/repos/4shub/violet/releases/latest'
+          ? Promise.resolve(response())
+          : fetch(input, init);
+      return {
+        installed,
+        newer,
+        assetName,
+        setLatest() {
+          response = () =>
+            installed.split('+')[0]?.includes('-')
+              ? new Response(null, { status: 404 })
+              : Response.json({ tag_name: `v${installed}`, assets: [] });
+        },
+        setAvailable() {
+          response = () =>
+            Response.json({
+              tag_name: `v${newer}`,
+              assets: [{ name: assetName, state: 'uploaded' }],
+            });
+        },
+      };
+    });
+    await window.getByRole('button', { name: 'Settings', exact: true }).click();
+    const general = window.getByRole('tab', { name: 'General Settings' });
+    await general.click();
+    const panel = window.getByRole('tabpanel', { name: 'General Settings' });
+    const card = panel.getByRole('region', { name: 'Violet updates' });
+    await expect(card).toBeVisible();
+    await expect(panel.locator(':scope > :first-child')).toHaveAttribute(
+      'aria-label',
+      'Violet updates',
+    );
+    await expect(card.getByRole('heading', { name: 'Couldn’t check for updates' })).toBeVisible();
+    await release.evaluate((fixture) => fixture.setLatest());
+    await card.getByRole('button', { name: 'Try Again' }).click();
+    await expect(
+      card.getByRole('heading', { name: 'You are on the latest version of Violet' }),
+    ).toBeVisible();
+    const versions = await release.evaluate(({ installed, newer, assetName }) => ({
+      installed,
+      newer,
+      assetName,
+    }));
+    await expect(
+      card.getByText(
+        `You have the latest version of Violet (${versions.installed}). If there is a new version available, it will appear here.`,
+      ),
+    ).toBeVisible();
+    await expect(card.getByRole('link', { name: 'Download Update' })).toHaveCount(0);
+
+    await release.evaluate((fixture) => fixture.setAvailable());
+    await window.getByRole('tab', { name: 'Models and Providers' }).click();
+    await general.click();
+    await expect(card.getByRole('heading', { name: 'Available Updates' })).toBeVisible();
+    const releases = 'https://github.com/4shub/violet/releases';
+    await expect(card.getByRole('link', { name: 'Download Update' })).toHaveAttribute(
+      'href',
+      `${releases}/download/v${versions.newer}/${versions.assetName}`,
+    );
+    await expect(card.getByRole('link', { name: 'View release notes' })).toHaveAttribute(
+      'href',
+      `${releases}/tag/v${versions.newer}`,
+    );
+  } finally {
+    await desktop.close();
+  }
+});
+
 test('switches between model and provider cards in Settings', async ({ profile }) => {
   const desktop = await launch(profile);
   try {

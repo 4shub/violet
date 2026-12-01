@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import { appUpdateChannel } from '../shared/app-update';
 import {
   channels,
   cloudChannel,
@@ -28,6 +29,7 @@ contextBridge.exposeInMainWorld('violetCloud', {
     subscribe(cloudTurnChannel(workspaceId), listener),
 });
 contextBridge.exposeInMainWorld('violetPlatform', process.platform);
+contextBridge.exposeInMainWorld('violetCheckForUpdate', () => ipcRenderer.invoke(appUpdateChannel));
 contextBridge.exposeInMainWorld('violetContextMenu', (request: ContextMenuRequest) =>
   ipcRenderer.invoke(contextMenuChannel, request),
 );

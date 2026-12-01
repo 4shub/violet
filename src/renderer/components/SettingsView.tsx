@@ -8,6 +8,7 @@ import {
 } from '../../shared/chat';
 import { useResource } from '../use-resource';
 import { ActionMenu } from './ActionMenu';
+import { AppUpdateCard } from './AppUpdateCard';
 import { ConnectProviderDialog } from './ConnectProviderDialog';
 import { DisconnectProviderDialog } from './DisconnectProviderDialog';
 import { PaneMessage } from './PaneMessage';
@@ -322,7 +323,12 @@ export function SettingsView({
           hidden={settingsTab !== 'general'}
           tabIndex={0}
         >
-          {settingsTab === 'general' && generalSettings}
+          {settingsTab === 'general' && (
+            <>
+              <AppUpdateCard />
+              {generalSettings}
+            </>
+          )}
         </div>
         {showConnect && (
           <ConnectProviderDialog

@@ -9,8 +9,10 @@ import {
 } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { appUpdateChannel, type AppUpdate } from '../shared/app-update';
 import { contextMenuChannel, type ContextMenuRequest } from '../shared/context-menu';
 import { externalWebUrl } from '../shared/external-url';
+import { checkForAppUpdate } from './app-update';
 import { registerChatIpc } from './chat-ipc';
 import { LocalRuntime } from './local-runtime';
 
@@ -95,6 +97,14 @@ void app.whenReady().then(() => {
     return Boolean(frame && frame === event.sender.mainFrame && frame.url === rendererUrl);
   }
   registerChatIpc(runtime, isTrusted);
+  let updateCheck: Promise<AppUpdate> | undefined;
+  ipcMain.handle(appUpdateChannel, (event) => {
+    if (!isTrusted(event)) throw new Error('Unknown update client.');
+    updateCheck ??= checkForAppUpdate(app.getVersion()).finally(() => {
+      updateCheck = undefined;
+    });
+    return updateCheck;
+  });
   ipcMain.handle(contextMenuChannel, (event, request: ContextMenuRequest) => {
     if (!isTrusted(event)) throw new Error('Unknown context menu client.');
     const window = BrowserWindow.fromWebContents(event.sender);
