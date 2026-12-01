@@ -9,16 +9,15 @@ export interface ContextMenuTarget {
 export function ContextMenu({
   label,
   target,
-  action,
+  actions,
   onClose,
 }: {
   label: string;
   target: ContextMenuTarget;
-  action: { label: string; onSelect: () => void; disabled?: boolean };
+  actions: { label: string; onSelect: () => void; disabled?: boolean }[];
   onClose: () => void;
 }) {
   const menu = useRef<HTMLDivElement>(null);
-  const item = useRef<HTMLButtonElement>(null);
 
   useLayoutEffect(() => {
     const element = menu.current;
@@ -27,7 +26,7 @@ export function ContextMenu({
     const edge = 8;
     element.style.left = `${Math.max(edge, Math.min(target.x, window.innerWidth - element.offsetWidth - edge))}px`;
     element.style.top = `${Math.max(edge, Math.min(target.y, window.innerHeight - element.offsetHeight - edge))}px`;
-    (item.current?.disabled ? element : item.current)?.focus();
+    (element.querySelector<HTMLButtonElement>('button:not(:disabled)') ?? element).focus();
   }, [target]);
 
   return (
@@ -42,25 +41,37 @@ export function ContextMenu({
         if (event.newState === 'closed') onClose();
       }}
       onKeyDown={(event) => {
-        if (event.key !== 'Escape') return;
-        event.preventDefault();
-        menu.current?.hidePopover();
-        target.anchor.focus();
-      }}
-    >
-      <button
-        ref={item}
-        type="button"
-        role="menuitem"
-        disabled={action.disabled}
-        onClick={() => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
           menu.current?.hidePopover();
           target.anchor.focus();
-          action.onSelect();
-        }}
-      >
-        {action.label}
-      </button>
+        }
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          const items = [
+            ...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'),
+          ];
+          const index = items.findIndex((item) => item === document.activeElement);
+          const direction = event.key === 'ArrowDown' ? 1 : -1;
+          event.preventDefault();
+          items[(index + direction + items.length) % items.length]?.focus();
+        }
+      }}
+    >
+      {actions.map((action) => (
+        <button
+          key={action.label}
+          type="button"
+          role="menuitem"
+          disabled={action.disabled}
+          onClick={() => {
+            menu.current?.hidePopover();
+            target.anchor.focus();
+            action.onSelect();
+          }}
+        >
+          {action.label}
+        </button>
+      ))}
     </div>
   );
 }

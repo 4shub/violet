@@ -213,6 +213,10 @@ test('starts bundled Letta with an isolated renderer and a fresh profile', async
     await expect(folderPicker).toHaveAccessibleName(
       `Change working directory: ${selectedDirectory}`,
     );
+    const main = window.getByRole('button', { name: 'Main Chat', exact: true });
+    await main.hover();
+    await window.getByRole('button', { name: 'Hide Main Chat', exact: true }).click();
+    await expect(main).toHaveCount(0);
   } finally {
     await desktop.close();
   }
@@ -220,11 +224,20 @@ test('starts bundled Letta with an isolated renderer and a fresh profile', async
   const reopened = await launch(profile);
   try {
     const window = await reopened.firstWindow();
-    await window.getByRole('button', { name: 'Juniper', exact: true }).click();
+    const juniper = window.getByRole('button', { name: 'Juniper', exact: true });
+    await juniper.click();
     await window.getByRole('button', { name: 'New Chat', exact: true }).click();
     await expect(
       window.getByRole('button', { name: `Change working directory: ${selectedDirectory}` }),
     ).toBeVisible();
+    const main = window.getByRole('button', { name: 'Main Chat', exact: true });
+    await expect(main).toHaveCount(0);
+    await juniper.click({ button: 'right' });
+    await window.getByRole('menuitem', { name: 'Show agent main chat' }).click();
+    await expect(main).toBeVisible();
+    await juniper.click({ button: 'right' });
+    await window.getByRole('menuitem', { name: 'Hide agent main chat' }).click();
+    await expect(main).toHaveCount(0);
   } finally {
     await reopened.close();
   }
@@ -424,6 +437,17 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
                   },
                 ],
               });
+            case '/v1/conversations/default/messages':
+              if (url.searchParams.get('agent_id') !== agentId)
+                return Response.json({ message: 'Unexpected Main Chat agent.' }, { status: 400 });
+              return Response.json([
+                {
+                  id: 'main-chat-message',
+                  message_type: 'assistant_message',
+                  content: 'This message belongs to Main Chat.',
+                  date: '2026-01-01T00:00:00Z',
+                },
+              ]);
             case `/v1/conversations/${conversationId}/messages`:
               return Response.json([
                 ...(answerNotification
@@ -501,7 +525,8 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
           '@letta-ai/letta-code/ask-user-question',
         ) as typeof import('@letta-ai/letta-code/ask-user-question');
         LettaAgentClient.prototype.resumeSession = function (id, options) {
-          if (id !== conversationId) throw new Error('Unexpected conversation for Cloud fixture.');
+          if (id !== conversationId && id !== agentId)
+            throw new Error('Unexpected conversation for Cloud fixture.');
           const backend = this.backend;
           let askQuestion = false;
           let computerReply: string | undefined;
@@ -536,6 +561,11 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
                 approval?.behavior !== 'allow'
               ) {
                 throw new Error('Expected Violet to auto-approve the tool call.');
+              }
+              if (message === 'Send to Main Chat') {
+                if (id !== agentId) throw new Error('Expected the agent’s default conversation.');
+                computerReply = 'Reply from Cloud Main Chat.';
+                return;
               }
               if (message === 'Ask me a question') askQuestion = true;
               if (message.startsWith('<task-notification>')) {
@@ -682,7 +712,20 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
     await expect(commits).toHaveJSProperty('scrollTop', 150);
     expect((await historyHeading.boundingBox())!.y).toBeCloseTo(headingBox!.y);
     const pinnedHistory = pinnedChats.getByRole('button', { name: 'Cloud history', exact: true });
+    const main = window.getByRole('button', { name: 'Main Chat', exact: true });
+    await expect(main.locator('time')).toHaveAttribute('datetime', '2026-01-01T00:00:00Z');
+    await main.click();
+    await expect(window.getByText('This message belongs to Main Chat.')).toBeVisible();
+    await window.getByRole('button', { name: 'Execution environment: This device' }).click();
+    await window
+      .getByRole('group', { name: 'Execution environments' })
+      .getByRole('button', { name: 'Cloud', exact: true })
+      .click();
+    await window.getByRole('textbox', { name: 'Message Cloud Juniper' }).fill('Send to Main Chat');
+    await window.getByRole('button', { name: 'Send message' }).click();
+    await expect(window.getByText('Reply from Cloud Main Chat.')).toBeVisible();
     await pinnedHistory.click();
+    await expect(window.getByText('This message belongs to Main Chat.')).toHaveCount(0);
     await pinnedHistory.hover();
     await window.getByRole('button', { name: 'Unpin Cloud history', exact: true }).click();
     const recentHistory = window
@@ -1451,6 +1494,32 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await expect(
         conversations.getByRole('button', { name: 'New chat', exact: true }),
       ).toHaveCount(0);
+      await test.step('Send and reopen the agent’s Main Chat', async () => {
+        const main = conversations.getByRole('button', { name: 'Main Chat', exact: true });
+        await main.click();
+        await expect(window.getByRole('heading', { name: 'Main Chat', exact: true })).toBeVisible();
+        await composer.fill('Say hello in Main Chat.');
+        await composer.press('Enter');
+        await expect(window.getByText('Hello from local Letta.', { exact: true })).toBeVisible({
+          timeout: 25_000,
+        });
+        await expect(window.getByRole('button', { name: 'Stop response' })).toHaveCount(0, {
+          timeout: 25_000,
+        });
+        await expect(main.locator('time')).toHaveText('Just now');
+        await repliedChat.click();
+        await expect(window.getByText('Say hello in Main Chat.', { exact: true })).toHaveCount(0);
+        await main.click();
+        await expect(window.getByText('Say hello in Main Chat.', { exact: true })).toBeVisible();
+        await atlas.click({ button: 'right' });
+        await window.getByRole('menuitem', { name: 'Hide agent main chat' }).click();
+        await expect(main).toHaveCount(0);
+        await lyra.click();
+        await expect(main).toBeVisible();
+        await atlas.click();
+        await expect(repliedChat).toBeVisible();
+        await expect(main).toHaveCount(0);
+      });
       await window.getByRole('button', { name: 'Settings', exact: true }).click();
       await providersTab.click();
       await providerActions.click();

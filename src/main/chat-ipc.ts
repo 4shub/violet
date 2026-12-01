@@ -8,6 +8,7 @@ import {
 import type {
   LettaAgentClient,
   LettaConversation,
+  LettaConversationMessage,
   LettaCodeSession,
   TranscriptRow,
 } from '@letta-ai/letta-agent-sdk';
@@ -26,6 +27,7 @@ import {
   channels,
   cloudChannel,
   cloudTurnChannel,
+  mainChat,
   messagePreview,
   modelProviderId,
   type Agent,
@@ -45,6 +47,7 @@ import { getConversationDirectory, setConversationDirectory } from './conversati
 import { readChatInput, toLettaMessage } from './chat-input';
 import { getCloudAccount, getCloudCredential, updateCloudAccount } from './cloud-account';
 import {
+  cloudJson,
   createCloudClient,
   getCloudAgentAvatar,
   listCloudConversationPins,
@@ -277,29 +280,61 @@ export function registerChatIpc(
     listCloudMemoryHistory(apiKey, memoryAgentId(agentId)),
   );
 
+  async function mainChatPage(agentId: string, limit: number, workspaceId?: string) {
+    const query = { limit, order: 'desc' as const };
+    if (workspaceId) {
+      const params = new URLSearchParams({
+        agent_id: agentId,
+        limit: String(query.limit),
+        order: query.order,
+      });
+      return {
+        messages: await cloudJson<LettaConversationMessage[]>(
+          await getCloudCredential(workspaceId),
+          `/v1/conversations/default/messages?${params}`,
+          'load Main Chat',
+        ),
+      };
+    }
+    return runtime.withAppServer(async (appServer) => {
+      const response = await appServer.request(
+        'conversation_messages_list',
+        { conversation_id: 'default', query: { ...query, agent_id: agentId } },
+        { predicate: (message) => message.type === 'conversation_messages_list_response' },
+      );
+      if (!response.success) throw new Error(response.error ?? 'Letta couldn’t load Main Chat.');
+      return response;
+    });
+  }
+
   async function history(
     client: LettaAgentClient,
     conversationId: string,
     liveTimings?: ReadonlyMap<string, MessageTiming>,
+    workspaceId?: string,
   ) {
     const { createTranscriptAccumulator } = await import('@letta-ai/letta-agent-sdk');
-    const page = await client.conversations.listMessages(conversationId, {
-      limit: 100,
-      order: 'desc',
-    });
+    const page = conversationId.startsWith('agent-')
+      ? await mainChatPage(conversationId, 100, workspaceId)
+      : await client.conversations.listMessages(conversationId, { limit: 100, order: 'desc' });
     const dates = new Map(page.messages.map(({ id, date }) => [id, Date.parse(date)]));
     function timestamp(id?: string) {
       const time = id ? dates.get(id) : undefined;
       return Number.isFinite(time) ? time : undefined;
     }
-    return transcript(createTranscriptAccumulator().rebase(page, { order: 'desc' }), (row) => {
-      const live = liveTimings?.get(row.key);
-      return {
-        startedAt: live?.startedAt ?? timestamp(row.uuid),
-        finishedAt:
-          live?.finishedAt ?? (row.kind === 'tool_call' ? timestamp(row.result?.uuid) : undefined),
-      };
-    });
+    const messages = transcript(
+      createTranscriptAccumulator().rebase(page, { order: 'desc' }),
+      (row) => {
+        const live = liveTimings?.get(row.key);
+        return {
+          startedAt: live?.startedAt ?? timestamp(row.uuid),
+          finishedAt:
+            live?.finishedAt ??
+            (row.kind === 'tool_call' ? timestamp(row.result?.uuid) : undefined),
+        };
+      },
+    );
+    return { messages, lastMessageAt: page.messages[0]?.date ?? null };
   }
 
   async function listAgents(
@@ -568,7 +603,7 @@ export function registerChatIpc(
 
   handleWorkspace(channels.conversations, async (_sender, client, workspaceId, rawAgentId) => {
     const agentId = readId(rawAgentId);
-    const [conversations, devicePins, cloudPins] = await Promise.all([
+    const [conversations, devicePins, cloudPins, mainPage] = await Promise.all([
       client.conversations.list({
         agentId,
         archiveStatus: 'unarchived',
@@ -582,6 +617,7 @@ export function registerChatIpc(
             .then((apiKey) => listCloudConversationPins(apiKey, agentId))
             .catch(() => [])
         : [],
+      mainChatPage(agentId, 1, workspaceId).catch(() => undefined),
     ]);
     const pins = new Set([...devicePins, ...cloudPins.map(({ id }) => id)]);
     const listed = new Set(conversations.map(({ id }) => id));
@@ -602,7 +638,7 @@ export function registerChatIpc(
           : [],
       ),
     ];
-    return Promise.all(
+    const summaries = await Promise.all(
       all.map(async (conversation) => {
         const summary = {
           ...conversationSummary(conversation),
@@ -612,10 +648,11 @@ export function registerChatIpc(
         };
         if (!isUntitledConversation(conversation)) return summary;
         // Local Letta can report a timestamp for an empty conversation after reload.
-        const messages = await history(client, conversation.id).catch(() => undefined);
-        return { ...summary, draft: messages?.length === 0 };
+        const chatHistory = await history(client, conversation.id).catch(() => undefined);
+        return { ...summary, draft: chatHistory?.messages.length === 0 };
       }),
     );
+    return [mainChat(agentId, mainPage?.messages[0]?.date), ...summaries];
   });
 
   handleWorkspace(
@@ -623,6 +660,7 @@ export function registerChatIpc(
     async (_sender, client, workspaceId, rawAgentId, rawId, action) => {
       const agentId = readId(rawAgentId);
       const id = readId(rawId);
+      if (id.startsWith('agent-')) throw new Error('Main Chat cannot be pinned or archived.');
       if (action !== 'pin' && action !== 'unpin' && action !== 'archive')
         throw new Error('Invalid conversation action.');
       const conversation = await client.conversations.retrieve(id);
@@ -655,7 +693,7 @@ export function registerChatIpc(
         if (
           !conversation.archived &&
           isUntitledConversation(conversation) &&
-          !(await history(client, conversation.id)).length
+          !(await history(client, conversation.id)).messages.length
         ) {
           return { ...conversationSummary(conversation), draft: true };
         }
@@ -678,8 +716,10 @@ export function registerChatIpc(
     return draft;
   });
 
-  handleWorkspace(channels.messages, (_sender, client, _workspaceId, conversationId) =>
-    history(client, readId(conversationId)),
+  handleWorkspace(
+    channels.messages,
+    async (_sender, client, workspaceId, conversationId) =>
+      (await history(client, readId(conversationId), undefined, workspaceId)).messages,
   );
   handle(channels.schedules, (_sender, rawAgentId) => {
     const agentId = readId(rawAgentId);
@@ -729,6 +769,7 @@ export function registerChatIpc(
     channels.send,
     async (sender, client, workspaceId, rawId, rawInput): Promise<TurnResult> => {
       const conversationId = readId(rawId);
+      const isMainChat = conversationId.startsWith('agent-');
       const turnId = scopedId(workspaceId, conversationId);
       const input = readChatInput(rawInput);
       if (active.has(turnId)) throw new Error('This chat is already responding.');
@@ -749,9 +790,9 @@ export function registerChatIpc(
       }
 
       try {
-        const [{ createTranscriptAccumulator }, previous] = await Promise.all([
+        const [{ createTranscriptAccumulator }, { messages: previous }] = await Promise.all([
           import('@letta-ai/letta-agent-sdk'),
-          history(client, conversationId),
+          history(client, conversationId, undefined, workspaceId),
         ]);
         messages = previous;
         if (turn.stopped) return { messages };
@@ -847,7 +888,12 @@ export function registerChatIpc(
         }
 
         finishActivity();
-        const saved = await history(client, conversationId, liveTimings);
+        const { messages: saved, lastMessageAt } = await history(
+          client,
+          conversationId,
+          liveTimings,
+          workspaceId,
+        );
         const priorIds = new Set(previous.map(({ id }) => id));
         const hasNewMessages = saved.some(({ id }) => !priorIds.has(id));
         if (hasNewMessages) messages = response ? markQuestionAnswered(saved, response) : saved;
@@ -856,7 +902,13 @@ export function registerChatIpc(
         const firstMessage =
           !previous.some(({ role }) => role === 'user' || role === 'assistant') &&
           saved.some(({ role }) => role === 'user');
-        if (hasNewMessages || updatedModel) {
+        if (isMainChat) {
+          if (hasNewMessages || updatedModel)
+            conversation = {
+              ...mainChat(conversationId, lastMessageAt),
+              model: updatedModel?.modelHandle ?? input.model,
+            };
+        } else if (hasNewMessages || updatedModel) {
           try {
             const stored = await client.conversations.retrieve(conversationId);
             const title = Array.from(

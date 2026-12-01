@@ -22,9 +22,14 @@ export interface Conversation {
   id: string;
   title: string;
   lastMessageAt: string | null;
+  main?: boolean;
   draft?: boolean;
   pinned?: boolean;
   model?: string;
+}
+
+export function mainChat(agentId: string, lastMessageAt: string | null = null): Conversation {
+  return { id: agentId, title: 'Main Chat', lastMessageAt, main: true };
 }
 
 export type ConversationAction = 'pin' | 'unpin' | 'archive';

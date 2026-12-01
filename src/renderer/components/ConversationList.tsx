@@ -35,6 +35,7 @@ export function ConversationList({
   selectedId,
   onSelect,
   onAction,
+  onHideMainChat,
   changing,
   isBusy,
   children,
@@ -43,6 +44,7 @@ export function ConversationList({
   selectedId?: string;
   onSelect: (id: string) => void;
   onAction: (id: string, action: ConversationAction) => void;
+  onHideMainChat: (agentId: string) => void;
   changing: boolean;
   isBusy: (id: string) => boolean;
   children?: ReactNode;
@@ -58,14 +60,16 @@ export function ConversationList({
     ...item,
     lastMessageLabel: lastMessageLabel(item.lastMessageAt, now),
   }));
+  const main = rows.filter((row) => row.main);
   const pinned = rows.filter((row) => row.pinned);
   return (
     <SelectionList
       label="Conversations"
       className="conversation-list"
       sections={[
+        ...(main.length ? [{ items: main }] : []),
         ...(pinned.length ? [{ label: 'Pinned', items: pinned }] : []),
-        { label: 'Recent', items: rows.filter((row) => !row.pinned) },
+        { label: 'Recent', items: rows.filter((row) => !row.main && !row.pinned) },
       ]}
       selectedId={selectedId}
       onSelect={onSelect}
@@ -85,38 +89,60 @@ export function ConversationList({
           )}
         </>
       )}
-      renderActions={({ id, title, pinned }) => (
-        <div className="conversation-row-actions">
-          <button
-            type="button"
-            disabled={changing}
-            aria-label={`${pinned ? 'Unpin' : 'Pin'} ${title}`}
-            title={pinned ? 'Unpin conversation' : 'Pin conversation'}
-            onClick={() => onAction(id, pinned ? 'unpin' : 'pin')}
-          >
-            <PinIcon />
-          </button>
-          <button
-            type="button"
-            disabled={changing || isBusy(id)}
-            aria-label={`Archive ${title}`}
-            title={isBusy(id) ? 'Wait for the response to finish' : 'Archive conversation'}
-            onClick={() => onAction(id, 'archive')}
-          >
-            <svg
-              viewBox="0 0 16 16"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.3"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
+      renderActions={({ id, title, pinned, main }) =>
+        main ? (
+          <div className="conversation-row-actions">
+            <button
+              type="button"
+              aria-label="Hide Main Chat"
+              title="Hide Main Chat"
+              onClick={() => onHideMainChat(id)}
             >
-              <path d="M3 6v7h10V6M2 3h12v3H2zm4 5h4" />
-            </svg>
-          </button>
-        </div>
-      )}
+              <svg
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.3"
+                aria-hidden="true"
+              >
+                <path d="M1.5 8s2.3-4 6.5-4 6.5 4 6.5 4-2.3 4-6.5 4-6.5-4-6.5-4Z" />
+                <circle cx="8" cy="8" r="1.7" />
+              </svg>
+            </button>
+          </div>
+        ) : (
+          <div className="conversation-row-actions">
+            <button
+              type="button"
+              disabled={changing}
+              aria-label={`${pinned ? 'Unpin' : 'Pin'} ${title}`}
+              title={pinned ? 'Unpin conversation' : 'Pin conversation'}
+              onClick={() => onAction(id, pinned ? 'unpin' : 'pin')}
+            >
+              <PinIcon />
+            </button>
+            <button
+              type="button"
+              disabled={changing || isBusy(id)}
+              aria-label={`Archive ${title}`}
+              title={isBusy(id) ? 'Wait for the response to finish' : 'Archive conversation'}
+              onClick={() => onAction(id, 'archive')}
+            >
+              <svg
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.3"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M3 6v7h10V6M2 3h12v3H2zm4 5h4" />
+              </svg>
+            </button>
+          </div>
+        )
+      }
     >
       {children}
     </SelectionList>
