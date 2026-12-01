@@ -1015,17 +1015,36 @@ ul {
   padding: 6px 8px;
   text-align: start;
 }
-.action-menu.context-menu {
+.context-menu {
   position: fixed;
-  position-area: none;
-  position-try-fallbacks: none;
+  inset: auto;
   min-width: 142px;
   margin: 0;
-  background: var(--color-context-menu);
-  backdrop-filter: blur(var(--blur-context-menu));
+  padding: 4px;
+  border: 1px solid ButtonBorder;
+  border-radius: 6px;
+  background: Canvas;
+  color: CanvasText;
+  box-shadow: 0 4px 12px #0003;
+  font: menu;
+}
+.context-menu button {
+  display: block;
+  width: 100%;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+}
+.context-menu button:enabled:is(:hover, :focus-visible) {
+  outline: 0;
+  background: Highlight;
+  color: HighlightText;
 }
 .context-menu button:disabled {
-  color: var(--color-muted);
+  color: GrayText;
 }
 .workspace-error {
   position: fixed;

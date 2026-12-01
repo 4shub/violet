@@ -7,6 +7,7 @@ import {
   type TurnUpdate,
 } from '../shared/chat';
 import { createChatApi } from '../shared/chat-api';
+import { contextMenuChannel, type ContextMenuRequest } from '../shared/context-menu';
 
 function subscribe(channel: string, listener: (update: TurnUpdate) => void) {
   const relay = (_event: IpcRendererEvent, update: TurnUpdate) => listener(update);
@@ -27,3 +28,6 @@ contextBridge.exposeInMainWorld('violetCloud', {
     subscribe(cloudTurnChannel(workspaceId), listener),
 });
 contextBridge.exposeInMainWorld('violetPlatform', process.platform);
+contextBridge.exposeInMainWorld('violetContextMenu', (request: ContextMenuRequest) =>
+  ipcRenderer.invoke(contextMenuChannel, request),
+);
