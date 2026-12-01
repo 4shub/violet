@@ -1135,6 +1135,56 @@ ul {
 .model-settings-notice {
   margin-bottom: 8px;
 }
+.app-update-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 12px;
+  row-gap: 8px;
+  margin-bottom: 12px;
+  padding: 14px;
+  border-radius: var(--radius-large);
+  background: var(--color-header);
+}
+.app-update-card img {
+  flex: none;
+}
+.app-update-copy {
+  flex: 1 1 170px;
+}
+.app-update-copy p {
+  margin-top: 2px;
+  color: var(--color-muted);
+}
+.app-update-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-inline-start: auto;
+}
+.app-update-info {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: var(--radius-round);
+  color: var(--color-muted);
+  text-decoration: none;
+}
+.app-update-info:hover {
+  background: var(--color-hover);
+}
+.app-update-info span {
+  display: grid;
+  width: 16px;
+  height: 16px;
+  place-items: center;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-round);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
 .general-settings-row {
   display: flex;
   align-items: center;
