@@ -3,15 +3,7 @@ import {
   useVirtualizer,
   type VirtualizerOptions,
 } from '@tanstack/react-virtual';
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Agent, Message, QuestionAnswer } from '../../shared/chat';
 import { Avatar } from './Avatar';
 import { MessageMarkdown } from './MessageMarkdown';
@@ -158,13 +150,9 @@ function ChatMessage({
   );
 }
 
-function elapsedTime(
-  startedAt: number | undefined,
-  finishedAt: number | undefined,
-  minimumSeconds: number,
-) {
+function elapsedTime(startedAt: number | undefined, finishedAt: number | undefined) {
   if (startedAt === undefined || finishedAt === undefined || finishedAt < startedAt) return;
-  const seconds = Math.max(minimumSeconds, Math.floor((finishedAt - startedAt) / 1000));
+  const seconds = Math.max(1, Math.floor((finishedAt - startedAt) / 1000));
   if (seconds < 60) return `${seconds} ${seconds === 1 ? 'second' : 'seconds'}`;
   const minutes = Math.floor(seconds / 60);
   return `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
@@ -172,6 +160,80 @@ function elapsedTime(
 
 function isActivity(message: Message) {
   return message.role === 'reasoning' || message.role === 'tool';
+}
+
+function toolActivityLabel({
+  name,
+  argumentsText,
+  argumentsComplete,
+}: Extract<Message, { role: 'tool' }>) {
+  let input: Record<string, unknown> | undefined;
+  if (argumentsComplete && argumentsText) {
+    try {
+      const parsed: unknown = JSON.parse(argumentsText);
+      if (parsed && typeof parsed === 'object') input = parsed as Record<string, unknown>;
+    } catch {
+      // The tool name can still identify the action.
+    }
+  }
+  const detail = (key: string) => {
+    const value = input?.[key];
+    return typeof value === 'string' && value.trim() ? value : '';
+  };
+  const file = detail('file_path').replace(/\s+/g, ' ').trim().split(/[/\\]/).pop();
+  let label: string;
+  switch (name.toLowerCase().replaceAll('_', '')) {
+    case 'read':
+      label = file ? `Reading ${file}` : 'Reading a file';
+      break;
+    case 'edit':
+    case 'multiedit':
+      label = file ? `Editing ${file}` : 'Editing a file';
+      break;
+    case 'write':
+      label = file ? `Writing ${file}` : 'Writing a file';
+      break;
+    case 'applypatch':
+      label = 'Applying a patch';
+      break;
+    case 'bash':
+    case 'execcommand':
+    case 'shellcommand': {
+      const command = detail('command') || detail('cmd');
+      if (command) {
+        return (
+          <>
+            Running <code className="activity-command">{command.replace(/\r\n?|\n/g, ' ')}</code>…
+          </>
+        );
+      }
+      label = 'Running a command';
+      break;
+    }
+    case 'grep':
+      label = 'Searching file contents';
+      break;
+    case 'glob':
+      label = 'Finding files';
+      break;
+    case 'ls':
+      label = 'Listing files';
+      break;
+    case 'websearch':
+      label = 'Searching the web';
+      break;
+    case 'askuserquestion':
+      label = 'Preparing a question';
+      break;
+    default: {
+      const toolName = name
+        .replace(/([a-z\d])([A-Z])/g, '$1 $2')
+        .replace(/[_-]+/g, ' ')
+        .trim();
+      label = !toolName || toolName === 'Tool call' ? 'Running a tool' : `Running ${toolName}`;
+    }
+  }
+  return label.length > 80 ? `${label.slice(0, 79).trimEnd()}…` : label;
 }
 
 type MessageGroup = [Message, ...Message[]];
@@ -201,34 +263,29 @@ function ActivityGroup({
 }) {
   const [message] = group;
   const { id, role } = message;
+  const latestTool =
+    busy && !next
+      ? group.findLast(
+          (entry): entry is Extract<Message, { role: 'tool' }> =>
+            entry.role === 'tool' && !entry.result && entry.finishedAt === undefined,
+        )
+      : undefined;
   const active =
     busy &&
     !next &&
-    group.some(
-      (entry) => entry.finishedAt === undefined && (entry.role !== 'tool' || !entry.result),
-    );
-  const [now, setNow] = useState(Date.now);
-
-  useEffect(() => {
-    if (!active) return;
-    const clock = window.setInterval(() => setNow(Date.now()), 500);
-    return () => window.clearInterval(clock);
-  }, [active]);
+    (latestTool !== undefined ||
+      (role === 'reasoning' && group.some((entry) => entry.finishedAt === undefined)));
 
   const end = group.reduce<number | undefined>((latest, entry) => {
     const time = entry.finishedAt ?? next?.startedAt;
     return time === undefined ? latest : Math.max(latest ?? time, time);
   }, undefined);
-  const elapsed = elapsedTime(
-    message.startedAt,
-    active ? Math.max(now, message.startedAt ?? now) : end,
-    active ? 0 : 1,
-  );
-  let label: string;
+  const elapsed = elapsedTime(message.startedAt, end);
+  let label: ReactNode;
   if (role === 'reasoning') {
     label = active ? 'Thinking…' : elapsed ? `Thought for ${elapsed}` : 'Thought';
-  } else if (active) {
-    label = elapsed ? `Working for ${elapsed}` : 'Working…';
+  } else if (latestTool) {
+    label = toolActivityLabel(latestTool);
   } else {
     label = elapsed ? `Worked for ${elapsed}` : 'Worked';
   }
@@ -238,7 +295,7 @@ function ActivityGroup({
       className="message-activity"
       expanded={expanded.has(id)}
       onToggle={(open) => onToggle(id, open)}
-      label={label}
+      label={active ? <span className="activity-shimmer">{label}</span> : label}
     >
       {group.map((entry) =>
         entry.role === 'tool' ? (
@@ -366,7 +423,10 @@ function MessageWindow({
                       onToggle={onToggle}
                     />
                     {busy && last && role === 'user' && (
-                      <p className="message-activity transcript-thinking" role="status">
+                      <p
+                        className="message-activity transcript-thinking activity-shimmer"
+                        role="status"
+                      >
                         Thinking…
                       </p>
                     )}

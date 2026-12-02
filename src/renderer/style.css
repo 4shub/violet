@@ -1857,8 +1857,18 @@ ul {
   width: max-content;
   margin-block-start: var(--message-gap);
 }
+span.activity-shimmer {
+  display: inline-block;
+}
+.activity-shimmer:has(.activity-command) {
+  max-inline-size: calc(100% - 1.5em);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  white-space: pre;
+}
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  .transcript-thinking {
+  .activity-shimmer {
     color: transparent;
     background-image: linear-gradient(
       90deg,
