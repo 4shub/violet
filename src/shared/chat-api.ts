@@ -39,6 +39,8 @@ export function createChatApi(
       invoke(channels.disconnectProvider, providerId, providerName),
     cancelProviderSignIn: () => invoke(channels.cancelProviderSignIn),
     send: (conversationId, input) => invoke(channels.send, conversationId, input),
+    queue: (conversationId, input, itemId) => invoke(channels.queue, conversationId, input, itemId),
+    unqueue: (conversationId, itemId) => invoke(channels.unqueue, conversationId, itemId),
     stop: (conversationId) => invoke(channels.stop, conversationId),
     onTurnUpdate,
   };

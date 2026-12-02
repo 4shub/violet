@@ -215,7 +215,7 @@ function Workspace({
     agentId: string;
     message: string;
   }>();
-  const { turns, updatedChats, send, stop, clearFinished } = useTurns(api);
+  const { turns, updatedChats, send, queue, unqueue, stop, clearFinished } = useTurns(api);
   const workingAgents = new Set(
     Object.values(turns)
       .filter(({ busy }) => busy)
@@ -676,6 +676,8 @@ function Workspace({
             getSubscriptionUsage={api.getSubscriptionUsage}
             turn={turns[conversation.id]}
             onSend={(input, messages) => send(agent.id, conversation, input, messages)}
+            onQueue={(input, messages) => queue(agent.id, conversation, input, messages)}
+            onUnqueue={(itemId) => unqueue(conversation.id, itemId)}
             onStop={() => stop(conversation.id)}
           />
         ) : chatLoading ? (

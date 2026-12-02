@@ -66,6 +66,10 @@ export const chat = {
     window.violet.disconnectProvider(providerId, providerName),
   cancelProviderSignIn: () => window.violet.cancelProviderSignIn(),
   send: (conversationId: string, input: ChatInput) => window.violet.send(conversationId, input),
+  queue: (conversationId: string, input: ChatInput, itemId?: string) =>
+    window.violet.queue(conversationId, input, itemId),
+  unqueue: (conversationId: string, itemId: string) =>
+    window.violet.unqueue(conversationId, itemId),
   stop: (conversationId: string) => window.violet.stop(conversationId),
   onTurnUpdate: (listener: Parameters<ChatApi['onTurnUpdate']>[0]) =>
     window.violet.onTurnUpdate(listener),

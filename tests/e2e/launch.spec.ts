@@ -330,7 +330,16 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
         const finishTool = new Promise<void>((resolve) =>
           ipcMain.once('violet-test:finish-tool', () => resolve()),
         );
+        const finishCloudQueueTurn = new Promise<void>((resolve) =>
+          ipcMain.once('violet-test:finish-cloud-queue-turn', () => resolve()),
+        );
         let answerNotification = '';
+        let cloudQueueCompleted: Array<{
+          id: string;
+          message_type: 'user_message' | 'assistant_message';
+          content: string;
+          date: string;
+        }> = [];
         let juniperFavorite = true;
         let olderFavorite = true;
         let pinned = true;
@@ -504,6 +513,7 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
               ]);
             case `/v1/conversations/${conversationId}/messages`:
               return Response.json([
+                ...cloudQueueCompleted,
                 ...(answerNotification
                   ? [
                       {
@@ -590,16 +600,47 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
             throw new Error('Unexpected conversation for Cloud fixture.');
           const backend = this.backend;
           let askQuestion = false;
+          let cloudQueueMode = false;
+          let cloudQueueTurnIndex = 0;
+          let queueSeq = 0;
           let computerReply: string | undefined;
           let finish = () => {};
           const promise = new Promise<void>((resolve) => {
             finish = resolve;
           });
+          const runtimeQueue: Array<{
+            id: string;
+            clientMessageId: string;
+            kind: string;
+            source: string;
+            content: string;
+            enqueuedAt: string;
+          }> = [];
+          const pendingEvents: Array<Record<string, unknown>> = [];
+          let wakeStream: (() => void) | undefined;
+          const pushEvent = (event: Record<string, unknown>) => {
+            pendingEvents.push(event);
+            wakeStream?.();
+            wakeStream = undefined;
+          };
           return {
-            async send(message: string) {
+            async send(message: string, sendOptions?: { otid?: string }) {
               const approval = await options?.canUseTool?.('search_notes', { query: 'meeting' });
               if (options?.permissionMode !== 'unrestricted' || approval?.behavior !== 'allow') {
                 throw new Error('Expected Violet to auto-approve the tool call.');
+              }
+              if (cloudQueueMode) {
+                const item = {
+                  id: `cloud-q-${++queueSeq}`,
+                  clientMessageId: sendOptions?.otid ?? `cm-${queueSeq}`,
+                  kind: 'message',
+                  source: 'user',
+                  content: message,
+                  enqueuedAt: '2026-01-01T00:00:05Z',
+                };
+                runtimeQueue.push(item);
+                pushEvent({ type: 'queue_update', queue: [...runtimeQueue] });
+                return;
               }
               if (message === 'Run on this device' || message === 'Run in the selected directory') {
                 const fromHome = message === 'Run on this device';
@@ -617,6 +658,10 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
                 throw new Error(
                   'Expected Violet to use the Cloud server without a local directory.',
                 );
+              }
+              if (message === 'Start cloud queue turn') {
+                cloudQueueMode = true;
+                return;
               }
               if (message === 'Send to Main Chat') {
                 if (id !== agentId) throw new Error('Expected the agent’s default conversation.');
@@ -637,7 +682,86 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
                 computerReply = 'Thanks for the answers.';
               }
             },
+            removeQueuedMessage(itemId: string) {
+              const index = runtimeQueue.findIndex((item) => item.id === itemId);
+              if (index < 0) return Promise.resolve({ itemId, removed: false });
+              runtimeQueue.splice(index, 1);
+              pushEvent({ type: 'queue_update', queue: [...runtimeQueue] });
+              return Promise.resolve({ itemId, removed: true });
+            },
             async *stream() {
+              if (cloudQueueMode) {
+                if (cloudQueueTurnIndex === 0) {
+                  cloudQueueTurnIndex = 1;
+                  yield {
+                    type: 'assistant',
+                    content: 'Working on cloud queue turn.',
+                    uuid: 'fixture-cloud-queue-1',
+                  };
+                  let done = false;
+                  void finishCloudQueueTurn.then(() => {
+                    done = true;
+                    wakeStream?.();
+                    wakeStream = undefined;
+                  });
+                  while (!done) {
+                    while (pendingEvents.length) yield pendingEvents.shift()!;
+                    if (done) break;
+                    await new Promise<void>((resolve) => {
+                      wakeStream = resolve;
+                    });
+                  }
+                  while (pendingEvents.length) yield pendingEvents.shift()!;
+                  yield { type: 'result', success: true };
+                  return;
+                }
+                const next = runtimeQueue.shift();
+                yield { type: 'queue_update', queue: [...runtimeQueue] };
+                if (next) {
+                  yield {
+                    type: 'stream_event',
+                    event: {
+                      message_type: 'user_message',
+                      otid: next.clientMessageId,
+                      content: next.content,
+                    },
+                    uuid: `user-${next.id}`,
+                  };
+                  yield {
+                    type: 'assistant',
+                    content: 'Handled queued cloud follow-up.',
+                    uuid: 'fixture-cloud-queue-2',
+                  };
+                  cloudQueueCompleted = [
+                    {
+                      id: 'saved-cloud-queue-reply-2',
+                      message_type: 'assistant_message',
+                      content: 'Handled queued cloud follow-up.',
+                      date: '2026-01-01T00:00:07Z',
+                    },
+                    {
+                      id: 'saved-cloud-queue-user-2',
+                      message_type: 'user_message',
+                      content: next.content,
+                      date: '2026-01-01T00:00:06Z',
+                    },
+                    {
+                      id: 'saved-cloud-queue-reply-1',
+                      message_type: 'assistant_message',
+                      content: 'Working on cloud queue turn.',
+                      date: '2026-01-01T00:00:05Z',
+                    },
+                    {
+                      id: 'saved-cloud-queue-user-1',
+                      message_type: 'user_message',
+                      content: 'Start cloud queue turn',
+                      date: '2026-01-01T00:00:04Z',
+                    },
+                  ];
+                }
+                yield { type: 'result', success: true };
+                return;
+              }
               if (askQuestion) {
                 yield {
                   type: 'tool_call',
@@ -976,6 +1100,43 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
     await expect(submitAnswers).toHaveCount(0);
     await expect(transcript.getByText(/<task-notification>/)).toHaveCount(0);
 
+    await composer.fill('Start cloud queue turn');
+    await sendMessage.click();
+    await expect(transcript.getByText('Working on cloud queue turn.')).toBeVisible();
+    await expect(window.getByRole('button', { name: 'Stop response' })).toBeVisible();
+    await composer.fill('Skip this cloud item');
+    await window.getByRole('button', { name: 'Queue message' }).click();
+    await composer.fill('Run this cloud item');
+    await composer.press('Enter');
+    const cloudQueue = window.getByRole('list', { name: 'Queued messages' });
+    await expect(cloudQueue).toBeVisible();
+    await expect(cloudQueue.getByRole('listitem')).toHaveCount(2);
+    await expect(cloudQueue.getByText('Skip this cloud item', { exact: true })).toBeVisible();
+    await expect(cloudQueue.getByText('Run this cloud item', { exact: true })).toBeVisible();
+    const [cloudQueueBox, cloudComposerBox, cloudItemTextBox, cloudRemoveBox] = await Promise.all([
+      cloudQueue.boundingBox(),
+      window.locator('.composer').boundingBox(),
+      cloudQueue.getByText('Skip this cloud item', { exact: true }).boundingBox(),
+      cloudQueue
+        .getByRole('button', { name: 'Remove queued message: Skip this cloud item' })
+        .boundingBox(),
+    ]);
+    expect(cloudQueueBox!.y + cloudQueueBox!.height).toBeLessThan(cloudComposerBox!.y);
+    expect(cloudRemoveBox!.x).toBeGreaterThan(cloudItemTextBox!.x + cloudItemTextBox!.width);
+    await cloudQueue
+      .getByRole('button', { name: 'Remove queued message: Skip this cloud item' })
+      .click();
+    await expect(cloudQueue.getByRole('listitem')).toHaveCount(1);
+    await expect(cloudQueue.getByText('Skip this cloud item')).toHaveCount(0);
+    await desktop.evaluate(({ ipcMain }) => ipcMain.emit('violet-test:finish-cloud-queue-turn'));
+    await expect(transcript.getByText('Run this cloud item', { exact: true })).toBeVisible();
+    await expect(
+      transcript.getByText('Handled queued cloud follow-up.', { exact: true }),
+    ).toBeVisible();
+    await expect(transcript.getByText('Skip this cloud item')).toHaveCount(0);
+    await expect(cloudQueue).toHaveCount(0);
+    await expect(window.getByRole('button', { name: 'Stop response' })).toHaveCount(0);
+
     const juniper = cloudAgents.getByRole('button', { name: 'Cloud Juniper', exact: true });
     await juniper.click({ button: 'right' });
     await contextMenu.choose('Unfavorite');
@@ -1276,32 +1437,63 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
   const replyGate = new Promise<void>((resolve) => {
     releaseReply = resolve;
   });
+  let releaseQueueTurn: (() => void) | undefined;
+  const queueTurnGate = new Promise<void>((resolve) => {
+    releaseQueueTurn = resolve;
+  });
+  let markQueueTurnArrived: (() => void) | undefined;
+  const queueTurnArrived = new Promise<void>((resolve) => {
+    markQueueTurnArrived = resolve;
+  });
   let downstreamRequest = '';
   const server = createServer((request, response) => {
     if (request.url === '/v1/chat/completions') {
       request.setEncoding('utf8');
+      let requestBody = '';
       request.on('data', (chunk: string) => {
+        requestBody += chunk;
         downstreamRequest += chunk;
       });
-      response.writeHead(200, { 'Content-Type': 'text/event-stream' });
-      response.flushHeaders();
-      void replyGate.then(() => {
-        if (response.destroyed) return;
-        for (const [delta, finish_reason] of [
-          [{ role: 'assistant', content: 'Hello from ' }, null],
-          [{ content: 'local Letta.' }, null],
-          [{}, 'stop'],
-        ]) {
-          const chunk = {
-            id: 'violet-reply',
-            object: 'chat.completion.chunk',
-            created: 1,
-            model,
-            choices: [{ index: 0, delta, finish_reason }],
-          };
-          response.write(`data: ${JSON.stringify(chunk)}\n\n`);
-        }
-        response.end('data: [DONE]\n\n');
+      request.on('end', () => {
+        response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        response.flushHeaders();
+        const isFirstQueueTurn =
+          requestBody.includes('Start local queue turn') &&
+          !requestBody.includes('Keep this local item');
+        const isSecondQueueTurn = requestBody.includes('Keep this local item');
+        if (isFirstQueueTurn) markQueueTurnArrived?.();
+        const gate = isFirstQueueTurn ? queueTurnGate : replyGate;
+        const chunks = isSecondQueueTurn
+          ? [
+              [{ role: 'assistant', content: 'Second local queued ' }, null],
+              [{ content: 'turn complete.' }, null],
+              [{}, 'stop'],
+            ]
+          : isFirstQueueTurn
+            ? [
+                [{ role: 'assistant', content: 'First local turn ' }, null],
+                [{ content: 'complete.' }, null],
+                [{}, 'stop'],
+              ]
+            : [
+                [{ role: 'assistant', content: 'Hello from ' }, null],
+                [{ content: 'local Letta.' }, null],
+                [{}, 'stop'],
+              ];
+        void gate.then(() => {
+          if (response.destroyed) return;
+          for (const [delta, finish_reason] of chunks) {
+            const chunk = {
+              id: 'violet-reply',
+              object: 'chat.completion.chunk',
+              created: 1,
+              model,
+              choices: [{ index: 0, delta, finish_reason }],
+            };
+            response.write(`data: ${JSON.stringify(chunk)}\n\n`);
+          }
+          response.end('data: [DONE]\n\n');
+        });
       });
       return;
     }
@@ -1864,6 +2056,83 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await expect(
         conversations.getByRole('button', { name: 'New chat', exact: true }),
       ).toHaveCount(0);
+      await test.step('Queue and unqueue messages in local chat', async () => {
+        const queueProbe = await desktop.evaluateHandle(({ app }) => {
+          const { createRequire } = process.getBuiltinModule('node:module');
+          const load = createRequire(`${app.getAppPath()}/package.json`);
+          const { LettaAgentClient } = load(
+            '@letta-ai/letta-agent-sdk',
+          ) as typeof import('@letta-ai/letta-agent-sdk');
+          // eslint-disable-next-line @typescript-eslint/unbound-method -- Forward the live client with call().
+          const resumeSession = LettaAgentClient.prototype.resumeSession;
+          const removed: Array<{ itemId: string; removed: boolean }> = [];
+          LettaAgentClient.prototype.resumeSession = function (...args) {
+            const session = resumeSession.call(this, ...args);
+            const removeQueuedMessage = session.removeQueuedMessage.bind(session);
+            session.removeQueuedMessage = async (itemId) => {
+              const result = await removeQueuedMessage(itemId);
+              removed.push(result);
+              return result;
+            };
+            return session;
+          };
+          return {
+            removed,
+            restore() {
+              LettaAgentClient.prototype.resumeSession = resumeSession;
+            },
+          };
+        });
+        try {
+          await repliedChat.click();
+          await composer.fill('Start local queue turn');
+          await composer.press('Enter');
+          await expect(window.getByRole('button', { name: 'Stop response' })).toBeVisible();
+          await queueTurnArrived;
+          await composer.fill('Drop this local item');
+          await composer.press('Enter');
+          await composer.fill('Keep this local item');
+          await window.getByRole('button', { name: 'Queue message' }).click();
+          const localQueue = window.getByRole('list', { name: 'Queued messages' });
+          await expect(localQueue).toBeVisible();
+          await expect(localQueue.getByRole('listitem')).toHaveCount(2);
+          await expect(localQueue.getByText('Drop this local item', { exact: true })).toBeVisible();
+          await expect(localQueue.getByText('Keep this local item', { exact: true })).toBeVisible();
+          const [localQueueBox, localComposerBox] = await Promise.all([
+            localQueue.boundingBox(),
+            window.locator('.composer').boundingBox(),
+          ]);
+          expect(localQueueBox!.y + localQueueBox!.height).toBeLessThan(localComposerBox!.y);
+          await localQueue
+            .getByRole('button', { name: 'Remove queued message: Drop this local item' })
+            .click();
+          await expect(localQueue.getByRole('listitem')).toHaveCount(1);
+          await expect(localQueue.getByText('Drop this local item')).toHaveCount(0);
+          await expect
+            .poll(() => queueProbe.evaluate(({ removed }) => removed))
+            .toEqual([{ itemId: expect.any(String), removed: true }]);
+          releaseQueueTurn?.();
+          await expect(window.getByText('First local turn complete.', { exact: true })).toBeVisible(
+            {
+              timeout: 25_000,
+            },
+          );
+          await expect(
+            window.getByText('Second local queued turn complete.', { exact: true }),
+          ).toBeVisible({ timeout: 25_000 });
+          await expect(window.getByRole('button', { name: 'Stop response' })).toHaveCount(0, {
+            timeout: 25_000,
+          });
+          await expect(localQueue).toHaveCount(0);
+          await expect(
+            window.getByRole('article').getByText('Start local queue turn', { exact: true }),
+          ).toHaveCount(1);
+          await expect(window.getByText('Keep this local item', { exact: true })).toBeVisible();
+          expect(downstreamRequest).not.toContain('Drop this local item');
+        } finally {
+          await queueProbe.evaluate((probe) => probe.restore());
+        }
+      });
       await test.step('Send and reopen the agent’s Main Chat', async () => {
         const main = conversations.getByRole('button', { name: 'Main Chat', exact: true });
         await main.click();
@@ -1906,6 +2175,7 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
     }
   } finally {
     releaseReply?.();
+    releaseQueueTurn?.();
     server.closeAllConnections();
     server.close();
   }

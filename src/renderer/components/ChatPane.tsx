@@ -47,6 +47,8 @@ export function ChatPane({
   getSubscriptionUsage,
   turn,
   onSend,
+  onQueue,
+  onUnqueue,
   onStop,
 }: {
   agent: Agent;
@@ -59,11 +61,14 @@ export function ChatPane({
   getSubscriptionUsage: ChatApi['getSubscriptionUsage'];
   turn?: Turn;
   onSend: (input: ChatInput, messages: Message[]) => boolean;
+  onQueue: (input: ChatInput, messages: Message[]) => boolean;
+  onUnqueue: (itemId: string) => void;
   onStop: () => void;
 }) {
   const [computer, setComputer] = useState<ChatComputer['kind']>('device');
   const history = useResource(listMessages, conversation.id);
   const messages = turn?.messages ?? (history.result.status === 'ready' ? history.result.data : []);
+  const queuedMessages = turn?.queue ?? [];
 
   return (
     <main className="chat-pane" aria-label="Chat">
@@ -98,6 +103,37 @@ export function ChatPane({
             {turn.error}
           </p>
         )}
+        {queuedMessages.length > 0 && (
+          <ul className="queued-messages" aria-label="Queued messages">
+            {queuedMessages.map((item) => (
+              <li key={item.id} className="queued-message">
+                <span className="queued-message-text" title={item.text}>
+                  {item.text}
+                </span>
+                <button
+                  className="queued-message-remove"
+                  type="button"
+                  aria-label={`Remove queued message: ${item.text}`}
+                  title="Remove from queue"
+                  onClick={() => onUnqueue(item.id)}
+                >
+                  <svg
+                    aria-hidden="true"
+                    width="12"
+                    height="12"
+                    viewBox="0 0 20 20"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                  >
+                    <path d="m5 5 10 10M15 5 5 15" />
+                  </svg>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
         <Composer
           agentName={agent.name}
           currentModel={conversation.model ?? agent.model}
@@ -112,6 +148,7 @@ export function ChatPane({
           busy={turn?.busy ?? false}
           disabled={history.result.status !== 'ready' && !turn}
           onSend={(input) => onSend(input, messages)}
+          onQueue={(input) => onQueue(input, messages)}
           onStop={onStop}
         />
       </div>
