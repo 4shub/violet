@@ -250,7 +250,10 @@ function Workspace({
     .filter(({ id, main }) => !main && conversationChanges[id] !== 'archive')
     .map((item) => {
       const details =
-        updatedChats[item.id] ?? added.find(({ id, draft }) => draft && id === item.id) ?? item;
+        turns[item.id]?.pendingConversation ??
+        updatedChats[item.id] ??
+        added.find(({ id, draft }) => draft && id === item.id) ??
+        item;
       const action = conversationChanges[item.id];
       return {
         ...details,
@@ -672,7 +675,7 @@ function Workspace({
             deviceDirectories={api.deviceDirectories}
             getSubscriptionUsage={api.getSubscriptionUsage}
             turn={turns[conversation.id]}
-            onSend={(input, messages) => send(agent.id, conversation.id, input, messages)}
+            onSend={(input, messages) => send(agent.id, conversation, input, messages)}
             onStop={() => stop(conversation.id)}
           />
         ) : chatLoading ? (

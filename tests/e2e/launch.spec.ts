@@ -1617,6 +1617,11 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await expect(composer).toHaveValue('Say hello.');
       await window.emulateMedia({ reducedMotion: 'no-preference' });
       await composer.press('Enter');
+      const recent = conversations.getByRole('list', { name: 'Recent' });
+      const repliedChat = recent.getByRole('button', { name: 'Say hello.', exact: true });
+      await expect(repliedChat).toBeVisible();
+      await expect(repliedChat).toHaveAttribute('aria-pressed', 'true');
+      await expect(recent.getByRole('listitem').first()).toContainText('Say hello.');
       const thinking = window.getByRole('status').filter({ hasText: 'Thinking…' });
       await expect(thinking).toBeVisible();
       await expect(thinking).toHaveCSS('animation-name', 'thinking-shimmer');
@@ -1626,9 +1631,6 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await expect(atlas.locator('.agent-activity > span')).toHaveCount(4);
       const badge = atlas.locator('.agent-activity');
       await expect(badge).toBeVisible();
-      await expect(
-        conversations.getByRole('button', { name: /^(New chat|Say hello\.)$/ }),
-      ).toHaveCount(0);
       const bounds = await badge.boundingBox();
       expect(bounds?.width).toBe(bounds?.height);
       await lyra.click();
@@ -1639,6 +1641,11 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       ).toBeVisible();
       await expect(atlas).toHaveAccessibleDescription('Working on a conversation');
       await expect(lyra.locator('.agent-activity')).toHaveCount(0);
+      await atlas.click();
+      await original.click();
+      await repliedChat.click();
+      await expect(thinking).toBeVisible();
+      await lyra.click();
       releaseReply?.();
       await expect(atlas.locator('.agent-activity')).toHaveCount(0, { timeout: 25_000 });
       await atlas.click();
@@ -1656,7 +1663,7 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await expect(window.getByRole('heading', { name: 'New chat', exact: true })).toBeVisible();
       await expect(window.getByRole('article').getByText('Say hello.')).toHaveCount(0);
       await original.click();
-      const repliedChat = conversations.getByRole('button', { name: 'Say hello.', exact: true });
+      await expect(repliedChat).toHaveCount(1);
       await expect(repliedChat.locator('time')).toHaveText('Just now');
       await repliedChat.click();
       await expect(window.getByRole('article').getByText('Say hello.')).toBeVisible();

@@ -26,6 +26,7 @@ import {
   channels,
   cloudChannel,
   cloudTurnChannel,
+  firstMessageTitle,
   mainChat,
   messagePreview,
   modelProviderId,
@@ -922,14 +923,11 @@ export function registerChatIpc(
         } else if (hasNewMessages || updatedModel) {
           try {
             const stored = await client.conversations.retrieve(conversationId);
-            const title = Array.from(
-              (input.text || input.attachments[0]?.name || 'New chat').replace(/\s+/g, ' '),
-            )
-              .slice(0, 64)
-              .join('');
             conversation = conversationSummary(
               firstMessage && !stored.summary?.trim()
-                ? await client.conversations.update(conversationId, { summary: title })
+                ? await client.conversations.update(conversationId, {
+                    summary: firstMessageTitle(input),
+                  })
                 : stored,
             );
             conversation.draft = saved.length === 0 && isUntitledConversation(stored);

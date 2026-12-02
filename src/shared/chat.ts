@@ -138,6 +138,11 @@ export function messagePreview(input: ChatInput) {
     .join('\n');
 }
 
+export function firstMessageTitle(input: ChatInput) {
+  const text = input.text || input.attachments[0]?.name || 'New chat';
+  return Array.from(text.replace(/\s+/g, ' ')).slice(0, 64).join('');
+}
+
 export interface MessageTiming {
   startedAt?: number;
   finishedAt?: number;
