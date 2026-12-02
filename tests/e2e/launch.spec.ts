@@ -1781,7 +1781,19 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await expect(
         conversations.getByRole('button', { name: 'New chat', exact: true }),
       ).toHaveCount(0);
-      await window.getByRole('button', { name: 'Choose model' }).click();
+      const modelButton = window.getByRole('button', { name: 'Choose model' });
+      await modelButton.hover();
+      const initialModelTooltip = window.getByRole('tooltip', { name: /violet-fixture/ });
+      await expect(initialModelTooltip).toBeVisible();
+      const [modelButtonBox, modelTooltipBox, viewportWidth] = await Promise.all([
+        modelButton.boundingBox(),
+        initialModelTooltip.boundingBox(),
+        window.evaluate(() => innerWidth),
+      ]);
+      expect(modelTooltipBox!.y + modelTooltipBox!.height).toBeLessThan(modelButtonBox!.y);
+      expect(modelTooltipBox!.x + modelTooltipBox!.width).toBeLessThanOrEqual(viewportWidth);
+      await modelButton.click();
+      await expect(initialModelTooltip).toBeHidden();
       const models = window.getByRole('group', { name: 'Available models' });
       const modelSearch = models.getByRole('searchbox', { name: 'Search models' });
       const providerOption = models.getByRole('button', { name: /violet-provider-fixture/ });
@@ -1800,6 +1812,12 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
         )
         .toBeGreaterThan(0);
       await ollamaOption.click();
+      await composer.hover();
+      await modelButton.hover();
+      const selectedModelTooltip = window.getByRole('tooltip', { name: /violet-alternate/ });
+      await expect(selectedModelTooltip).toBeVisible();
+      await composer.hover();
+      await expect(selectedModelTooltip).toBeHidden();
       const attachmentInput = window.locator('.composer input[type="file"]');
       await attachmentInput.setInputFiles({
         name: 'notes.txt',

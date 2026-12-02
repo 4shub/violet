@@ -20,6 +20,7 @@ export function ModelPicker({
 }) {
   const id = useId();
   const popover = useRef<HTMLDivElement>(null);
+  const hint = useRef<HTMLSpanElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const results = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState('');
@@ -37,8 +38,17 @@ export function ModelPicker({
   const models = catalog.status === 'ready' ? catalog.data : [];
   const selected = model || currentModel || '';
   const currentLabel = models.find(({ handle }) => handle === selected)?.label || selected;
+  const tooltip = currentLabel || 'Choose model';
   const terms = query.trim().toLowerCase().split(/\s+/);
   const fallbackLabel = currentModel || 'Current model';
+
+  function showHint() {
+    if (!popover.current?.matches(':popover-open')) hint.current?.showPopover();
+  }
+
+  function hideHint() {
+    hint.current?.hidePopover();
+  }
 
   function matchesSearch(label: string) {
     const text = label.toLowerCase();
@@ -58,16 +68,35 @@ export function ModelPicker({
 
   return (
     <>
-      <button
-        className="model-button"
-        type="button"
-        aria-label="Choose model"
-        title={currentLabel || 'Choose model'}
-        popoverTarget={id}
-        disabled={disabled}
+      <div
+        className="model-control"
+        onPointerEnter={(event) => {
+          if (event.pointerType !== 'touch') showHint();
+        }}
+        onPointerLeave={(event) => {
+          if (!event.currentTarget.querySelector(':focus-visible')) hideHint();
+        }}
       >
-        <span className="model-symbol" aria-hidden="true" />
-      </button>
+        <button
+          className="model-button"
+          type="button"
+          aria-label="Choose model"
+          popoverTarget={id}
+          disabled={disabled}
+          onFocus={(event) => {
+            if (event.currentTarget.matches(':focus-visible')) showHint();
+          }}
+          onBlur={(event) => {
+            if (!event.currentTarget.parentElement?.matches(':hover')) hideHint();
+          }}
+          onClick={hideHint}
+        >
+          <span className="model-symbol" aria-hidden="true" />
+        </button>
+        <span ref={hint} popover="hint" role="tooltip" className="model-tooltip">
+          {tooltip}
+        </span>
+      </div>
       <div
         id={id}
         ref={popover}
@@ -77,6 +106,7 @@ export function ModelPicker({
         className="model-popover"
         onToggle={(event) => {
           if (event.newState === 'open') {
+            hideHint();
             setQuery('');
             if (results.current) results.current.scrollTop = 0;
             const now = Date.now();

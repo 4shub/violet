@@ -414,13 +414,13 @@ export function registerChatIpc(
     ]);
     const agents = new Map(favorites.map((agent) => [agent.id, agent]));
     for (const agent of listed) {
-      const { id, name, model } = agent;
+      const { id, name, model, llm_config } = agent;
       const favorite =
         workspaceId && (agents.has(id) || ('is_favorited' in agent && agent.is_favorited === true));
       agents.set(id, {
         id,
         name,
-        model: model ?? agents.get(id)?.model,
+        model: model ?? llm_config?.handle ?? agents.get(id)?.model,
         favorite: favorite || undefined,
       });
     }
@@ -477,7 +477,12 @@ export function registerChatIpc(
     const picture = await prepareAgentAvatar(avatar);
     try {
       const id = await client.createAgent({ name: name.trim(), model });
-      const agent: Agent = { id, name: name.trim(), model };
+      const created = await client.agents.retrieve(id).catch(() => undefined);
+      const agent: Agent = {
+        id,
+        name: name.trim(),
+        model: created?.model ?? created?.llm_config?.handle ?? model,
+      };
       if (picture) {
         try {
           agent.avatar = await picture.save(scopedId(workspaceId, id));

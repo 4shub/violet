@@ -305,6 +305,7 @@ ul {
 }
 .selection-name-tooltip,
 .composer-icon-tooltip,
+.model-tooltip,
 .memory-tile-tooltip {
   position: fixed;
   inset: auto;
@@ -2552,8 +2553,18 @@ span.activity-shimmer {
   width: max-content;
   max-width: min(420px, calc(100vw - 16px));
 }
+.model-control {
+  flex: none;
+}
 .model-button {
   anchor-name: --composer-model-trigger;
+}
+.model-tooltip {
+  position-anchor: --composer-model-trigger;
+  position-area: top span-left;
+  margin-bottom: 6px;
+  width: max-content;
+  max-width: min(420px, calc(100vw - 16px));
 }
 .subscription-usage {
   display: grid;
