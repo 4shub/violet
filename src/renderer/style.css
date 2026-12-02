@@ -1676,6 +1676,9 @@ ul {
 .conversation-skeleton-date {
   width: 2.75em;
 }
+.conversation-list .selection-row-button {
+  position: relative;
+}
 .conversation-list .selection-row-button:hover {
   background: var(--color-hover);
 }
@@ -1741,6 +1744,47 @@ ul {
   color: var(--color-muted);
   font-size: var(--font-size-label);
   white-space: nowrap;
+}
+.conversation-list
+  li:not(:hover, :focus-within)
+  .selection-row-button:has(.conversation-spinner)
+  .conversation-date {
+  max-width: calc(100% - 18px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.conversation-spinner {
+  position: absolute;
+  inset-block-end: 8px;
+  inset-inline-end: 10px;
+  display: grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  color: var(--color-muted);
+  pointer-events: none;
+}
+.conversation-list .selection-row-button[aria-pressed='true'] .conversation-spinner {
+  color: var(--color-accent-text);
+}
+.conversation-spinner svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  animation: conversation-spin var(--conversation-spinner-duration) linear infinite;
+}
+.conversation-spinner-track {
+  opacity: 0.22;
+}
+@keyframes conversation-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .conversation-spinner svg {
+    animation: none;
+  }
 }
 .chat-pane {
   min-width: 0;
@@ -2614,5 +2658,12 @@ span.activity-shimmer {
   }
   .conversation-date {
     display: none;
+  }
+}
+@media (max-width: 700px) and (hover: hover) {
+  .conversation-list
+    li:not(:hover, :focus-within)
+    .selection-row-button:has(.conversation-spinner) {
+    padding-inline-end: 28px;
   }
 }

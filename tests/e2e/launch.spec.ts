@@ -1723,12 +1723,31 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await expect(repliedChat).toBeVisible();
       await expect(repliedChat).toHaveAttribute('aria-pressed', 'true');
       await expect(recent.getByRole('listitem').first()).toContainText('Say hello.');
+      const conversationSpinner = repliedChat.locator('.conversation-spinner');
+      const conversationSpinnerIcon = conversationSpinner.locator('svg');
+      await expect(conversationSpinner).toBeVisible();
+      await expect(repliedChat).toHaveAccessibleDescription(/^Running · /);
+      await expect(original.locator('.conversation-spinner')).toHaveCount(0);
+      await expect(conversationSpinnerIcon).toHaveCSS('animation-name', 'conversation-spin');
       const thinking = window.getByRole('status').filter({ hasText: 'Thinking…' });
       await expect(thinking).toBeVisible();
       await expect(thinking).toHaveCSS('animation-name', 'thinking-shimmer');
       await window.emulateMedia({ reducedMotion: 'reduce' });
       await expect(thinking).toHaveCSS('animation-name', 'none');
+      await expect(conversationSpinnerIcon).toHaveCSS('animation-name', 'none');
       await window.emulateMedia({ reducedMotion: 'no-preference' });
+      await repliedChat.hover();
+      const rowBounds = await repliedChat.boundingBox();
+      const spinnerBounds = await conversationSpinner.boundingBox();
+      const archiveBounds = await conversations
+        .getByRole('button', { name: 'Archive Say hello.', exact: true })
+        .boundingBox();
+      expect(rowBounds && spinnerBounds && archiveBounds).toBeTruthy();
+      if (rowBounds && spinnerBounds && archiveBounds) {
+        expect(spinnerBounds.x).toBeGreaterThan(rowBounds.x + rowBounds.width / 2);
+        expect(spinnerBounds.y).toBeGreaterThan(rowBounds.y + rowBounds.height / 2);
+        expect(spinnerBounds.y).toBeGreaterThanOrEqual(archiveBounds.y + archiveBounds.height - 1);
+      }
       await expect(atlas.locator('.agent-activity > span')).toHaveCount(4);
       const badge = atlas.locator('.agent-activity');
       await expect(badge).toBeVisible();
@@ -1744,6 +1763,7 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await expect(lyra.locator('.agent-activity')).toHaveCount(0);
       await atlas.click();
       await original.click();
+      await expect(conversationSpinner).toBeVisible();
       await repliedChat.click();
       await expect(thinking).toBeVisible();
       await lyra.click();
@@ -1751,6 +1771,7 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       releaseReply?.();
       await expect(atlas.locator('.agent-activity')).toHaveCount(0, { timeout: 25_000 });
       await atlas.click();
+      await expect(repliedChat.locator('.conversation-spinner')).toHaveCount(0);
       await expect(window.getByText('Hello from local Letta.', { exact: true })).toBeVisible({
         timeout: 25_000,
       });

@@ -21,6 +21,27 @@ function PinIcon() {
   );
 }
 
+function SpinnerIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle
+        className="conversation-spinner-track"
+        cx="8"
+        cy="8"
+        r="6"
+        stroke="currentColor"
+        strokeWidth="1.75"
+      />
+      <path
+        d="M8 2a6 6 0 0 1 5.196 9"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
 function lastMessageLabel(timestamp: number, now: number) {
   if (!Number.isFinite(timestamp)) return undefined;
   const elapsedMinutes = Math.floor((now - timestamp) / 60_000);
@@ -82,7 +103,9 @@ export function ConversationList({
       onItemContextMenu={(item, target) => onContextMenu(item.id, target)}
       getName={(item) => item.title}
       getDescription={(item) =>
-        [item.pinned && 'Pinned', item.lastMessageLabel ?? 'Never'].filter(Boolean).join(' · ')
+        [item.pinned && 'Pinned', isBusy(item.id) && 'Running', item.lastMessageLabel ?? 'Never']
+          .filter(Boolean)
+          .join(' · ')
       }
       renderItem={(item) => (
         <>
@@ -93,6 +116,11 @@ export function ConversationList({
             </time>
           ) : (
             <span className="conversation-date">Never</span>
+          )}
+          {isBusy(item.id) && (
+            <span className="conversation-spinner" aria-hidden="true">
+              <SpinnerIcon />
+            </span>
           )}
         </>
       )}

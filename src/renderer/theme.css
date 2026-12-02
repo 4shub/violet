@@ -56,6 +56,7 @@
   --rail-indicator-hover-height: 18px;
   --rail-indicator-duration: 140ms;
   --rail-activity-cycle: 1.2s;
+  --conversation-spinner-duration: 0.8s;
   --skeleton-pulse-duration: 1s;
   --conversation-width: 266px;
   --compact-rail-width: 52px;
