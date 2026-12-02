@@ -66,6 +66,7 @@ import { listConversationPins, setConversationPin } from './conversation-pins';
 import { changeSchedule, deleteSchedule, listSchedules, saveSchedule } from './schedules';
 
 const chatGptProviderId = 'openai-codex-oauth';
+const appServerTurnTimeout = 'Timed out waiting for app-server turn';
 
 async function listProviderEntries(client: AppServerClient) {
   const response = await client.request(
@@ -842,24 +843,28 @@ export function registerChatIpc(
           ? await runtime.cloudClient(workspaceId, await getCloudCredential(workspaceId))
           : client;
         if (turn.stopped) return { messages };
-        const session = sessionClient.resumeSession(conversationId, {
-          permissionMode: 'unrestricted',
-          canUseTool: () => ({ behavior: 'allow' }),
-          ...(cwd ? { cwd } : {}),
-        });
+        function openSession() {
+          return sessionClient.resumeSession(conversationId, {
+            permissionMode: 'unrestricted',
+            canUseTool: () => ({ behavior: 'allow' }),
+            ...(cwd ? { cwd } : {}),
+          });
+        }
+
+        const session = openSession();
         turn.session = session;
         const accumulator = createTranscriptAccumulator();
         const updatedModel = input.model
           ? await session.updateModel({ modelHandle: input.model })
           : undefined;
         if (turn.stopped) return { messages };
-        await session.send(content);
+        const otid = randomUUID();
+        await session.send(content, { otid });
         const beforeReply: Message[] = response
           ? markQuestionAnswered(previous, response)
-          : [...previous, { id: randomUUID(), role: 'user', text: messagePreview(input) }];
+          : [...previous, { id: otid, role: 'user', text: messagePreview(input) }];
         messages = beforeReply;
         if (response) publish();
-        if (turn.stopped) await session.abort();
 
         function publish() {
           if (sender.isDestroyed()) return;
@@ -867,36 +872,61 @@ export function registerChatIpc(
           sender.send(workspaceId ? cloudTurnChannel(workspaceId) : channels.turn, update);
         }
 
-        let failure: string | undefined;
         let lastRows: readonly TranscriptRow[] | undefined;
-        for await (const event of session.stream()) {
-          if (event.type === 'error') failure = event.message;
-          if (event.type === 'result' && !event.success) {
-            failure =
-              event.errorDetail ?? event.error ?? failure ?? 'Letta could not complete this turn.';
-          }
-          const rows = accumulator.apply(event);
-          if (rows === lastRows) continue;
-          lastRows = rows;
-          const now = Date.now();
-          for (const [index, row] of rows.entries()) {
-            const timing = liveTimings.get(row.key) ?? { startedAt: now };
-            const next = rows[index + 1];
-            if (
-              (row.kind === 'tool_call' && row.result) ||
-              (row.kind === 'reasoning' && next && next.kind !== 'reasoning')
-            ) {
-              timing.finishedAt ??= now;
+        async function readReply(session: LettaCodeSession) {
+          if (turn.stopped) await session.abort();
+          let failure: string | undefined;
+          for await (const event of session.stream()) {
+            if (event.type === 'error') failure = event.message;
+            if (event.type === 'result' && !event.success) {
+              failure =
+                event.errorDetail ??
+                event.error ??
+                failure ??
+                'Letta could not complete this turn.';
             }
-            liveTimings.set(row.key, timing);
+            const rows = accumulator.apply(event);
+            if (rows === lastRows) continue;
+            lastRows = rows;
+            const now = Date.now();
+            for (const [index, row] of rows.entries()) {
+              const timing = liveTimings.get(row.key) ?? { startedAt: now };
+              const next = rows[index + 1];
+              if (
+                (row.kind === 'tool_call' && row.result) ||
+                (row.kind === 'reasoning' && next && next.kind !== 'reasoning')
+              ) {
+                timing.finishedAt ??= now;
+              }
+              liveTimings.set(row.key, timing);
+            }
+            messages = [
+              ...beforeReply,
+              ...transcript(rows, (row) => liveTimings.get(row.key)).filter(
+                (message) => message.role !== 'user',
+              ),
+            ];
+            publish();
           }
-          messages = [
-            ...beforeReply,
-            ...transcript(rows, (row) => liveTimings.get(row.key)).filter(
-              (message) => message.role !== 'user',
-            ),
-          ];
-          publish();
+          return failure;
+        }
+
+        let failure = await readReply(session);
+        if (!turn.stopped && failure === appServerTurnTimeout) {
+          // Keep the original connection alive while its accepted turn may still be running.
+          const retry = openSession();
+          try {
+            await retry.ready();
+            if (!turn.stopped) {
+              turn.session = retry;
+              // Reuse the input ID so the app-server can deduplicate an accepted send.
+              await retry.send(content, { otid });
+              failure = await readReply(retry);
+            }
+          } finally {
+            retry.close();
+            turn.session = session;
+          }
         }
 
         finishActivity();
