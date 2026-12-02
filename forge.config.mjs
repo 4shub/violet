@@ -40,6 +40,7 @@ export default {
     extraResource: [
       'assets/app-icon/violet.png',
       'assets/app-icon/ATTRIBUTION.md',
+      'src/main/linux-sharp-preload.cjs',
       'src/renderer/assets/provider-logos/README.md',
       'src/renderer/assets/provider-logos/LICENSE-lobehub',
     ],
