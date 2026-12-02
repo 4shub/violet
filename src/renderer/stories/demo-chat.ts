@@ -10,6 +10,7 @@ import {
   type TurnUpdate,
 } from '../../shared/chat';
 import type { MemoryCommit, MemoryFile } from '../../shared/memory';
+import type { Project } from '../../shared/projects';
 import type { AgentSchedule } from '../../shared/schedules';
 
 export const scenarios = {
@@ -272,6 +273,21 @@ export function createDemoChat(scenario: Scenario): ChatApi {
   ];
   const listeners = new Set<(update: TurnUpdate) => void>();
   let sequence = 0;
+  const projectStore: Array<Project & { agentId: string }> = [];
+  const toProject = (entry: Project & { agentId: string }): Project => ({
+    id: entry.id,
+    name: entry.name,
+    directory: entry.directory,
+    device: entry.device,
+    conversationIds: [...entry.conversationIds],
+    createdAt: entry.createdAt,
+  });
+  const sampleDirectories = [
+    '/Users/demo/Developer/violet',
+    '/Users/demo/Developer/letta-code',
+    '/Users/demo/Developer/docs',
+  ];
+  let directoryChoice = 0;
   const connectedModels = [
     { handle: 'demo/sonnet', label: 'Claude Sonnet', providerId: 'anthropic' },
     { handle: 'chatgpt-plus-pro/demo-gpt', label: 'GPT', providerId: 'chatgpt' },
@@ -400,10 +416,21 @@ export function createDemoChat(scenario: Scenario): ChatApi {
       };
       return Promise.resolve();
     },
-    createConversation: (agentId) => {
+    createConversation: (agentId, projectId) => {
+      const assigned = new Set(
+        projectStore
+          .filter((item) => item.agentId === agentId)
+          .flatMap(({ conversationIds }) => conversationIds),
+      );
+      const project = projectId
+        ? projectStore.find((item) => item.agentId === agentId && item.id === projectId)
+        : undefined;
       const draft = chats.find(
         (item) =>
-          item.agentId === agentId && item.title === 'New chat' && !history.get(item.id)?.length,
+          item.agentId === agentId &&
+          item.title === 'New chat' &&
+          !history.get(item.id)?.length &&
+          (project ? project.conversationIds.includes(item.id) : !assigned.has(item.id)),
       );
       if (draft) return Promise.resolve(draft);
       const item = {
@@ -414,7 +441,49 @@ export function createDemoChat(scenario: Scenario): ChatApi {
         draft: true,
       };
       chats.unshift(item);
+      if (project && !project.conversationIds.includes(item.id)) {
+        project.conversationIds = [...project.conversationIds, item.id];
+      }
       return Promise.resolve(item);
+    },
+    listProjects: (agentId) =>
+      Promise.resolve(projectStore.filter((item) => item.agentId === agentId).map(toProject)),
+    chooseProjectDirectory: () =>
+      Promise.resolve(sampleDirectories[directoryChoice++ % sampleDirectories.length]),
+    createProject: (agentId, input) => {
+      const project: Project = {
+        id: `project-${++sequence}`,
+        name: input.name.trim(),
+        directory: input.directory,
+        device: 'current',
+        conversationIds: [],
+        createdAt: new Date().toISOString(),
+      };
+      projectStore.push({ ...project, agentId });
+      return Promise.resolve(project);
+    },
+    renameProject: (agentId, projectId, name) => {
+      const entry = projectStore.find((item) => item.agentId === agentId && item.id === projectId);
+      if (!entry) return Promise.reject(new Error('Project not found.'));
+      entry.name = name.trim();
+      return Promise.resolve(toProject(entry));
+    },
+    deleteProject: (agentId, projectId) => {
+      const index = projectStore.findIndex(
+        (item) => item.agentId === agentId && item.id === projectId,
+      );
+      if (index >= 0) projectStore.splice(index, 1);
+      return Promise.resolve();
+    },
+    setConversationProject: (agentId, conversationId, projectId) => {
+      for (const entry of projectStore) {
+        if (entry.agentId !== agentId) continue;
+        const without = entry.conversationIds.filter((id) => id !== conversationId);
+        entry.conversationIds = entry.id === projectId ? [...without, conversationId] : without;
+      }
+      return Promise.resolve(
+        projectStore.filter((item) => item.agentId === agentId).map(toProject),
+      );
     },
     listMessages: (id) => Promise.resolve(history.get(id) ?? []),
     listModels: () => Promise.resolve([...connectedModels]),

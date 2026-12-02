@@ -19,7 +19,16 @@ export function createChatApi(
       invoke(channels.changeConversation, agentId, id, action),
     renameConversation: (agentId, id, title) =>
       invoke(channels.renameConversation, agentId, id, title),
-    createConversation: (agentId) => invoke(channels.newConversation, agentId),
+    createConversation: (agentId, projectId) =>
+      invoke(channels.newConversation, agentId, projectId),
+    listProjects: (agentId) => invoke(channels.projects, agentId),
+    chooseProjectDirectory: () => invoke(channels.chooseProjectDirectory),
+    createProject: (agentId, input) => invoke(channels.createProject, agentId, input),
+    renameProject: (agentId, projectId, name) =>
+      invoke(channels.renameProject, agentId, projectId, name),
+    deleteProject: (agentId, projectId) => invoke(channels.deleteProject, agentId, projectId),
+    setConversationProject: (agentId, conversationId, projectId) =>
+      invoke(channels.setConversationProject, agentId, conversationId, projectId),
     listSchedules: (agentId) => invoke(channels.schedules, agentId),
     listMemory: (agentId) => invoke(channels.memory, agentId),
     listMemoryHistory: (agentId) => invoke(channels.memoryHistory, agentId),

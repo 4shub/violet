@@ -6,11 +6,16 @@ import {
   nativeTheme,
   shell,
   type IpcMainInvokeEvent,
+  type MenuItemConstructorOptions,
 } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { appUpdateChannel, type AppUpdate } from '../shared/app-update';
-import { contextMenuChannel, type ContextMenuRequest } from '../shared/context-menu';
+import {
+  contextMenuChannel,
+  type ContextMenuItemRequest,
+  type ContextMenuRequest,
+} from '../shared/context-menu';
 import { externalWebUrl } from '../shared/external-url';
 import { checkForAppUpdate } from './app-update';
 import { registerChatIpc } from './chat-ipc';
@@ -105,6 +110,41 @@ void app.whenReady().then(() => {
     });
     return updateCheck;
   });
+  function isValidMenuItems(items: unknown, depth = 0): items is ContextMenuItemRequest[] {
+    if (depth > 4 || !Array.isArray(items) || !items.length) return false;
+    return items.every(
+      (item): item is ContextMenuItemRequest =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as ContextMenuItemRequest).label === 'string' &&
+        ((item as ContextMenuItemRequest).submenu === undefined ||
+          isValidMenuItems((item as ContextMenuItemRequest).submenu, depth + 1)),
+    );
+  }
+
+  function buildContextMenuTemplate(
+    items: ContextMenuItemRequest[],
+    resolve: (path: number[] | undefined) => void,
+    prefix: number[] = [],
+  ): MenuItemConstructorOptions[] {
+    return items.map(({ label, disabled, checked, submenu }, index) => {
+      const path = [...prefix, index];
+      if (submenu) {
+        return {
+          label,
+          enabled: disabled !== true,
+          submenu: buildContextMenuTemplate(submenu, resolve, path),
+        };
+      }
+      return {
+        label,
+        enabled: disabled !== true,
+        ...(checked !== undefined ? { type: 'checkbox' as const, checked } : {}),
+        click: () => resolve(path),
+      };
+    });
+  }
+
   ipcMain.handle(contextMenuChannel, (event, request: ContextMenuRequest) => {
     if (!isTrusted(event)) throw new Error('Unknown context menu client.');
     const window = BrowserWindow.fromWebContents(event.sender);
@@ -112,22 +152,14 @@ void app.whenReady().then(() => {
     if (
       !Number.isFinite(request?.x) ||
       !Number.isFinite(request.y) ||
-      !Array.isArray(request.items) ||
-      !request.items.length ||
-      request.items.some((item) => typeof item?.label !== 'string')
+      !isValidMenuItems(request.items)
     ) {
       throw new Error('Invalid context menu.');
     }
 
     const zoom = event.sender.getZoomFactor();
-    return new Promise<number | undefined>((resolve) => {
-      const menu = Menu.buildFromTemplate(
-        request.items.map(({ label, disabled }, index) => ({
-          label,
-          enabled: disabled !== true,
-          click: () => resolve(index),
-        })),
-      );
+    return new Promise<number[] | undefined>((resolve) => {
+      const menu = Menu.buildFromTemplate(buildContextMenuTemplate(request.items, resolve));
       menu.popup({
         window,
         x: Math.round(request.x * zoom),
