@@ -38,7 +38,10 @@ const cliPath = app.isPackaged
       'letta.js',
     )
   : require.resolve('@letta-ai/letta-code');
-const runtime = new LocalRuntime(cliPath);
+const linuxSharpPreloadPath = app.isPackaged
+  ? join(process.resourcesPath, 'linux-sharp-preload.cjs')
+  : join(app.getAppPath(), 'src', 'main', 'linux-sharp-preload.cjs');
+const runtime = new LocalRuntime(cliPath, undefined, linuxSharpPreloadPath);
 
 function openWindow() {
   const isMac = process.platform === 'darwin';

@@ -10,6 +10,18 @@ import { cloudApiUrl } from './cloud-runtime';
 
 const runFile = promisify(execFile);
 
+export function runtimeNodeArgs(
+  cliPath: string,
+  args: string[],
+  options: { platform?: NodeJS.Platform; preloadPath?: string } = {},
+): string[] {
+  const platform = options.platform ?? process.platform;
+  if (platform === 'linux' && options.preloadPath) {
+    return ['--require', options.preloadPath, cliPath, ...args];
+  }
+  return [cliPath, ...args];
+}
+
 export class LocalRuntime {
   private startup?: Promise<{
     client: LettaAgentClient;
@@ -24,6 +36,7 @@ export class LocalRuntime {
   constructor(
     private readonly cliPath: string,
     private readonly cloudKey?: string,
+    private readonly linuxSharpPreloadPath?: string,
   ) {}
 
   async client(): Promise<LettaAgentClient> {
@@ -37,7 +50,10 @@ export class LocalRuntime {
   cloudTurnClient(workspaceId: string, apiKey: string): Promise<LettaAgentClient> {
     if (this.closing) return Promise.reject(new Error('Violet is closing.'));
     this.retainCloudWorkspace(workspaceId);
-    this.cloudRuntime ??= { workspaceId, runtime: new LocalRuntime(this.cliPath, apiKey) };
+    this.cloudRuntime ??= {
+      workspaceId,
+      runtime: new LocalRuntime(this.cliPath, apiKey, this.linuxSharpPreloadPath),
+    };
     return this.cloudRuntime.runtime.turnClient();
   }
 
@@ -110,18 +126,21 @@ export class LocalRuntime {
     const cloudKey = this.cloudKey;
     const child = spawn(
       process.execPath,
-      [
+      runtimeNodeArgs(
         this.cliPath,
-        'server',
-        '--backend',
-        cloudKey ? 'cloud' : 'local',
-        '--listen',
-        'ws://127.0.0.1:0',
-        '--ws-auth',
-        'capability-token',
-        '--ws-token-sha256',
-        tokenDigest,
-      ],
+        [
+          'server',
+          '--backend',
+          cloudKey ? 'cloud' : 'local',
+          '--listen',
+          'ws://127.0.0.1:0',
+          '--ws-auth',
+          'capability-token',
+          '--ws-token-sha256',
+          tokenDigest,
+        ],
+        { preloadPath: this.linuxSharpPreloadPath },
+      ),
       {
         env: {
           ...process.env,
