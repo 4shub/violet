@@ -585,16 +585,14 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
           return {
             async send(message: string) {
               const approval = await options?.canUseTool?.('search_notes', { query: 'meeting' });
+              if (options?.permissionMode !== 'unrestricted' || approval?.behavior !== 'allow') {
+                throw new Error('Expected Violet to auto-approve the tool call.');
+              }
               if (message === 'Run on this device' || message === 'Run in the selected directory') {
                 const fromHome = message === 'Run on this device';
-                if (
-                  options?.permissionMode !== 'standard' ||
-                  approval?.behavior !== 'deny' ||
-                  backend !== 'remote' ||
-                  options.cwd !== (fromHome ? home : directory)
-                ) {
+                if (backend !== 'remote' || options.cwd !== (fromHome ? home : directory)) {
                   throw new Error(
-                    `Expected ${fromHome ? home : directory}, received ${options?.cwd} (${backend}, ${options?.permissionMode}, ${approval?.behavior}).`,
+                    `Expected ${fromHome ? home : directory} via the local app server, received ${options.cwd} (${backend}).`,
                   );
                 }
                 computerReply = fromHome
@@ -602,13 +600,10 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
                   : 'Running in the selected directory.';
                 return;
               }
-              if (
-                backend !== 'cloud' ||
-                options?.cwd !== undefined ||
-                options?.permissionMode !== 'unrestricted' ||
-                approval?.behavior !== 'allow'
-              ) {
-                throw new Error('Expected Violet to auto-approve the tool call.');
+              if (backend !== 'cloud' || options.cwd !== undefined) {
+                throw new Error(
+                  'Expected Violet to use the Cloud server without a local directory.',
+                );
               }
               if (message === 'Send to Main Chat') {
                 if (id !== agentId) throw new Error('Expected the agent’s default conversation.');

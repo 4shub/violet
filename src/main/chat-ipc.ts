@@ -14,7 +14,6 @@ import type {
 } from '@letta-ai/letta-agent-sdk';
 import type { AppServerClient } from '@letta-ai/letta-code/app-server-client';
 import {
-  isAskUserQuestions,
   parseAskUserQuestionNotif,
   parseAskUserQuestionReceipt,
   prepareAskUserQuestionNotif,
@@ -843,11 +842,8 @@ export function registerChatIpc(
           : client;
         if (turn.stopped) return { messages };
         const session = sessionClient.resumeSession(conversationId, {
-          permissionMode: thisDevice ? 'standard' : 'unrestricted',
-          canUseTool: (name, input) =>
-            thisDevice && !(name === 'AskUserQuestion' && isAskUserQuestions(input.questions))
-              ? { behavior: 'deny', message: 'This tool requires approval to run on a computer.' }
-              : { behavior: 'allow' },
+          permissionMode: 'unrestricted',
+          canUseTool: () => ({ behavior: 'allow' }),
           ...(cwd ? { cwd } : {}),
         });
         turn.session = session;
