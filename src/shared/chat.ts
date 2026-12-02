@@ -1,5 +1,6 @@
 import type { AgentSchedule, ScheduleAction, ScheduleInput } from './schedules';
 import type { MemoryCommit, MemoryIndex } from './memory';
+import type { NewProject, Project } from './projects';
 import type {
   AskUserQuestionReceipt,
   AskUserQuestionResponse,
@@ -221,7 +222,17 @@ export interface ChatApi {
   listConversations: (agentId: string) => Promise<Conversation[]>;
   changeConversation: (agentId: string, id: string, action: ConversationAction) => Promise<void>;
   renameConversation: (agentId: string, id: string, title: string) => Promise<void>;
-  createConversation: (agentId: string) => Promise<Conversation>;
+  createConversation: (agentId: string, projectId?: string) => Promise<Conversation>;
+  listProjects: (agentId: string) => Promise<Project[]>;
+  chooseProjectDirectory: () => Promise<string | undefined>;
+  createProject: (agentId: string, input: NewProject) => Promise<Project>;
+  renameProject: (agentId: string, projectId: string, name: string) => Promise<Project>;
+  deleteProject: (agentId: string, projectId: string) => Promise<void>;
+  setConversationProject: (
+    agentId: string,
+    conversationId: string,
+    projectId: string | null,
+  ) => Promise<Project[]>;
   listSchedules: (agentId: string) => Promise<AgentSchedule[]>;
   listMemory: (agentId: string) => Promise<MemoryIndex>;
   listMemoryHistory: (agentId: string) => Promise<MemoryCommit[]>;
@@ -264,6 +275,12 @@ export const channels = {
   changeConversation: 'violet:change-conversation',
   renameConversation: 'violet:rename-conversation',
   newConversation: 'violet:new-conversation',
+  projects: 'violet:projects',
+  chooseProjectDirectory: 'violet:choose-project-directory',
+  createProject: 'violet:create-project',
+  renameProject: 'violet:rename-project',
+  deleteProject: 'violet:delete-project',
+  setConversationProject: 'violet:set-conversation-project',
   schedules: 'violet:schedules',
   memory: 'violet:memory',
   memoryHistory: 'violet:memory-history',

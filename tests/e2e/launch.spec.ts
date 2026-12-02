@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -70,12 +70,18 @@ async function captureContextMenu(desktop: ElectronApplication) {
     };
     return {
       labels: () => open?.menu.items.map(({ label }) => label) ?? [],
-      close(label?: string) {
+      close(path?: string[]) {
         if (!open) throw new Error('No context menu is open.');
         open.close?.();
-        if (label) {
-          const item = open.menu.items.find((candidate) => candidate.label === label);
-          if (!item?.enabled) throw new Error(`Menu item "${label}" is unavailable.`);
+        if (path?.length) {
+          let currentMenu: Menu | undefined = open.menu;
+          let item: Electron.MenuItem | undefined;
+          for (const label of path) {
+            item = currentMenu?.items.find((candidate) => candidate.label === label);
+            if (!item?.enabled) throw new Error(`Menu item "${label}" is unavailable.`);
+            currentMenu = item.submenu ?? undefined;
+          }
+          if (!item) throw new Error(`Menu item "${path.join(' > ')}" is unavailable.`);
           (item.click as () => void)();
         }
         open = undefined;
@@ -85,9 +91,9 @@ async function captureContextMenu(desktop: ElectronApplication) {
   const labels = () => popup.evaluate((menu) => menu.labels());
   return {
     labels,
-    async choose(label: string) {
-      await expect.poll(labels).toContain(label);
-      await popup.evaluate((menu, item) => menu.close(item), label);
+    async choose(...path: string[]) {
+      await expect.poll(labels).toContain(path[0]);
+      await popup.evaluate((menu, items) => menu.close(items), path);
     },
     dismiss: () => popup.evaluate((menu) => menu.close()),
   };
@@ -1890,6 +1896,138 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
         await atlas.click();
         await expect(repliedChat).toBeVisible();
         await expect(main).toHaveCount(0);
+      });
+      await test.step('Create a sidebar project, run a project chat, pin/unpin, and switch sidebar display', async () => {
+        const projectDir = join(profile, 'violet-project');
+        await mkdir(projectDir, { recursive: true });
+        const resolvedProjectDir = await realpath(projectDir);
+        await desktop.evaluate(({ dialog }, directory) => {
+          dialog.showOpenDialog = () =>
+            Promise.resolve({ canceled: false, filePaths: [directory] });
+        }, resolvedProjectDir);
+
+        const projectsSection = conversations.locator('.sidebar-projects');
+        await expect(projectsSection).toBeVisible();
+        await projectsSection.locator('.sidebar-section-header').hover();
+        await projectsSection.getByRole('button', { name: 'Create project', exact: true }).click();
+
+        const createProject = window.getByRole('dialog', { name: 'Create project' });
+        await expect(createProject.getByLabel('Device')).toBeDisabled();
+        await expect(createProject.getByLabel('Device')).toHaveValue('current');
+        await createProject.getByRole('button', { name: 'Repository' }).click();
+        await expect(createProject.getByLabel('Name')).toHaveValue('violet-project');
+        await createProject.getByLabel('Name').fill('Violet App');
+        await createProject.getByRole('button', { name: 'Create', exact: true }).click();
+        await expect(createProject).toBeHidden();
+
+        const projectToggle = projectsSection.getByRole('button', {
+          name: 'Violet App',
+          exact: true,
+        });
+        await expect(projectToggle).toBeVisible();
+        await expect(projectToggle).toHaveAttribute('aria-expanded', 'true');
+        await projectToggle.hover();
+        await projectsSection
+          .getByRole('button', { name: 'New chat in Violet App', exact: true })
+          .click();
+        await expect(
+          window.getByRole('button', { name: `Change working directory: ${resolvedProjectDir}` }),
+        ).toBeVisible();
+
+        await composer.fill('Hello from project chat.');
+        await composer.press('Enter');
+        await expect(window.getByText('Hello from local Letta.', { exact: true })).toBeVisible({
+          timeout: 25_000,
+        });
+        await expect(window.getByRole('button', { name: 'Stop response' })).toHaveCount(0, {
+          timeout: 25_000,
+        });
+
+        const projectChatList = conversations.getByRole('list', {
+          name: 'Violet App conversations',
+        });
+        const recentChatList = conversations.getByRole('list', { name: 'Recent' });
+        const pinnedChatList = conversations.getByRole('list', { name: 'Pinned' });
+        const projectChatInProject = projectChatList.getByRole('button', {
+          name: 'Hello from project chat.',
+          exact: true,
+        });
+        const projectChatInRecent = recentChatList.getByRole('button', {
+          name: 'Hello from project chat.',
+          exact: true,
+        });
+        await expect(projectChatInProject).toBeVisible();
+        await expect(projectChatInRecent).toBeVisible();
+
+        await projectChatInProject.hover();
+        await projectChatList
+          .getByRole('button', { name: 'Pin Hello from project chat.', exact: true })
+          .click();
+        await expect(
+          pinnedChatList.getByRole('button', { name: 'Hello from project chat.', exact: true }),
+        ).toBeVisible();
+        await expect(projectChatInProject).toHaveCount(0);
+        await expect(projectChatInRecent).toHaveCount(0);
+
+        await pinnedChatList
+          .getByRole('button', { name: 'Hello from project chat.', exact: true })
+          .hover();
+        await pinnedChatList
+          .getByRole('button', { name: 'Unpin Hello from project chat.', exact: true })
+          .click();
+        await expect(projectChatInProject).toBeVisible();
+        await expect(projectChatInRecent).toBeVisible();
+
+        await window.reload();
+        await atlas.click();
+        await expect(projectChatInProject).toBeVisible({ timeout: 20_000 });
+        await expect(projectChatInRecent).toBeVisible();
+
+        await projectToggle.click();
+        await expect(projectToggle).toHaveAttribute('aria-expanded', 'false');
+        await expect(projectChatInProject).toHaveCount(0);
+        await expect(projectChatInRecent).toBeVisible();
+        await projectToggle.click();
+        await expect(projectChatInProject).toBeVisible();
+
+        await projectsSection.locator('.sidebar-section-header').hover();
+        await projectsSection
+          .getByRole('button', { name: 'Projects options', exact: true })
+          .click();
+        await contextMenu.choose('Sidebar display', 'Single view');
+        await expect(projectsSection).toHaveCount(0);
+        await expect(projectChatInRecent).toBeVisible();
+
+        await conversations.locator('.sidebar-recent-header').hover();
+        await conversations
+          .getByRole('button', { name: 'Sidebar display options', exact: true })
+          .click();
+        await contextMenu.choose('Sidebar display', 'Projects');
+        await expect(projectsSection).toBeVisible();
+        await expect(projectChatInProject).toBeVisible();
+
+        await projectToggle.hover();
+        await projectsSection
+          .getByRole('button', { name: 'Project options for Violet App', exact: true })
+          .click();
+        await contextMenu.choose('Rename project');
+        const renameProject = window.getByRole('dialog', { name: 'Rename project' });
+        await renameProject.getByLabel('Project name').fill('Violet Desktop');
+        await renameProject.getByRole('button', { name: 'Rename', exact: true }).click();
+        await expect(renameProject).toBeHidden();
+        const renamedProjectToggle = projectsSection.getByRole('button', {
+          name: 'Violet Desktop',
+          exact: true,
+        });
+        await expect(renamedProjectToggle).toBeVisible();
+
+        await renamedProjectToggle.hover();
+        await projectsSection
+          .getByRole('button', { name: 'Project options for Violet Desktop', exact: true })
+          .click();
+        await contextMenu.choose('Delete project');
+        await expect(renamedProjectToggle).toHaveCount(0);
+        await expect(projectChatInRecent).toBeVisible();
       });
       await window.getByRole('button', { name: 'Settings', exact: true }).click();
       await providersTab.click();

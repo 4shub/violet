@@ -11,19 +11,31 @@ import type {
   Environment,
   NewAgent,
 } from '../shared/chat';
+import {
+  isSidebarDisplay,
+  type NewProject,
+  type Project,
+  type SidebarDisplay,
+} from '../shared/projects';
 import { chat, createCloudChat } from './chat-api';
 import { AgentListSkeleton } from './components/AgentListSkeleton';
 import { AgentAvatarLoader, Avatar } from './components/Avatar';
 import { ChatPane, ChatPaneSkeleton } from './components/ChatPane';
 import { ConversationList } from './components/ConversationList';
 import { ConversationListSkeleton } from './components/ConversationListSkeleton';
-import { ContextMenu, type ContextMenuTarget } from './components/ContextMenu';
+import {
+  ContextMenu,
+  type ContextMenuAction,
+  type ContextMenuTarget,
+} from './components/ContextMenu';
 import { CreateAgentDialog } from './components/CreateAgentDialog';
+import { CreateProjectDialog } from './components/CreateProjectDialog';
 import { CloudApiKeyDialog, GeneralSettings } from './components/GeneralSettings';
 import { MemoryView } from './components/MemoryView';
 import { OnboardingDialog } from './components/OnboardingDialog';
 import { PaneMessage } from './components/PaneMessage';
 import { RenameConversationDialog } from './components/RenameConversationDialog';
+import { RenameProjectDialog } from './components/RenameProjectDialog';
 import { SchedulesView } from './components/SchedulesView';
 import { SelectionList } from './components/SelectionList';
 import { SettingsView, type SettingsTab } from './components/SettingsView';
@@ -196,6 +208,38 @@ function Workspace({
       return new Set();
     }
   });
+  const sidebarDisplayPreferenceKey = `violet:sidebar-display:${preferenceScope}`;
+  const [sidebarDisplay, setSidebarDisplay] = useState<SidebarDisplay>(() => {
+    try {
+      const value = localStorage.getItem(sidebarDisplayPreferenceKey);
+      return isSidebarDisplay(value) ? value : 'projects';
+    } catch {
+      return 'projects';
+    }
+  });
+  const collapsedProjectsPreferenceKey = `violet:collapsed-projects:${preferenceScope}`;
+  const [collapsedProjects, setCollapsedProjects] = useState<ReadonlySet<string>>(() => {
+    try {
+      const value: unknown = JSON.parse(
+        localStorage.getItem(collapsedProjectsPreferenceKey) ?? '[]',
+      );
+      return new Set(Array.isArray(value) ? value.filter((id) => typeof id === 'string') : []);
+    } catch {
+      return new Set();
+    }
+  });
+  const [projectsByAgent, setProjectsByAgent] = useState<Record<string, Project[]>>({});
+  const [projectsMenu, setProjectsMenu] = useState<ContextMenuTarget>();
+  const [projectDialogOpen, setProjectDialogOpen] = useState(false);
+  const [projectMenu, setProjectMenu] = useState<{
+    agentId: string;
+    projectId: string;
+    target: ContextMenuTarget;
+  }>();
+  const [renamingProject, setRenamingProject] = useState<{
+    agentId: string;
+    project: Project;
+  }>();
   const [created, setCreated] = useState<Record<string, Conversation[]>>({});
   const [creation, setCreation] = useState<{ agentId: string; error?: string }>();
   const [conversationChanges, setConversationChanges] = useState<
@@ -241,6 +285,15 @@ function Workspace({
     agent?.id,
     schedulesOpen && !settingsOpen ? 15_000 : undefined,
   );
+  const projectsResource = useResource(api.listProjects, agent?.id);
+  const agentProjects = agent
+    ? (projectsByAgent[agent.id] ??
+      (projectsResource.result.status === 'ready' ? projectsResource.result.data : []))
+    : [];
+  const menuProject =
+    projectMenu && agent?.id === projectMenu.agentId
+      ? agentProjects.find(({ id }) => id === projectMenu.projectId)
+      : undefined;
   const saved = conversations.result.status === 'ready' ? conversations.result.data : [];
   const added = agent ? (created[agent.id] ?? []) : [];
   const allConversations = [
@@ -296,6 +349,90 @@ function Workspace({
     setHiddenMainChats(next);
   }
 
+  function updateSidebarDisplay(next: SidebarDisplay) {
+    localStorage.setItem(sidebarDisplayPreferenceKey, next);
+    setSidebarDisplay(next);
+  }
+
+  function toggleProject(projectId: string) {
+    const next = new Set(collapsedProjects);
+    if (!next.delete(projectId)) next.add(projectId);
+    localStorage.setItem(collapsedProjectsPreferenceKey, JSON.stringify([...next]));
+    setCollapsedProjects(next);
+  }
+
+  function expandProject(projectId: string) {
+    if (!collapsedProjects.has(projectId)) return;
+    const next = new Set(collapsedProjects);
+    next.delete(projectId);
+    localStorage.setItem(collapsedProjectsPreferenceKey, JSON.stringify([...next]));
+    setCollapsedProjects(next);
+  }
+
+  async function createProject(agentId: string, input: NewProject) {
+    const base =
+      projectsByAgent[agentId] ??
+      (agent?.id === agentId && projectsResource.result.status === 'ready'
+        ? projectsResource.result.data
+        : []);
+    const project = await api.createProject(agentId, input);
+    setProjectsByAgent((current) => {
+      const existing = current[agentId] ?? base;
+      return {
+        ...current,
+        [agentId]: [...existing.filter(({ id }) => id !== project.id), project],
+      };
+    });
+  }
+
+  async function renameProject(agentId: string, projectId: string, name: string) {
+    const base =
+      projectsByAgent[agentId] ??
+      (agent?.id === agentId && projectsResource.result.status === 'ready'
+        ? projectsResource.result.data
+        : []);
+    const updated = await api.renameProject(agentId, projectId, name);
+    setProjectsByAgent((current) => ({
+      ...current,
+      [agentId]: (current[agentId] ?? base).map((project) =>
+        project.id === projectId ? updated : project,
+      ),
+    }));
+  }
+
+  async function deleteProject(agentId: string, projectId: string) {
+    setConversationError(undefined);
+    const base =
+      projectsByAgent[agentId] ??
+      (agent?.id === agentId && projectsResource.result.status === 'ready'
+        ? projectsResource.result.data
+        : []);
+    try {
+      await api.deleteProject(agentId, projectId);
+      setProjectsByAgent((current) => ({
+        ...current,
+        [agentId]: (current[agentId] ?? base).filter(({ id }) => id !== projectId),
+      }));
+    } catch (error) {
+      setConversationError({ agentId, message: describeError(error) });
+    }
+  }
+
+  async function assignConversationProject(
+    agentId: string,
+    conversationId: string,
+    projectId: string | null,
+  ) {
+    setConversationError(undefined);
+    try {
+      const updated = await api.setConversationProject(agentId, conversationId, projectId);
+      setProjectsByAgent((current) => ({ ...current, [agentId]: updated }));
+      if (projectId) expandProject(projectId);
+    } catch (error) {
+      setConversationError({ agentId, message: describeError(error) });
+    }
+  }
+
   function visit(target: Destination) {
     if (
       target.agentId === location?.agentId &&
@@ -335,15 +472,35 @@ function Workspace({
     remember(target);
   }
 
-  async function newChat(agentId: string) {
+  async function newChat(agentId: string, projectId?: string) {
     const revision = navigationRevision.current;
+    const baseProjects =
+      projectsByAgent[agentId] ??
+      (agent?.id === agentId && projectsResource.result.status === 'ready'
+        ? projectsResource.result.data
+        : []);
     setCreation({ agentId });
     try {
-      const item = await api.createConversation(agentId);
+      const item = await api.createConversation(agentId, projectId);
       setCreated((current) => ({
         ...current,
         [agentId]: [item, ...(current[agentId] ?? []).filter(({ id }) => id !== item.id)],
       }));
+      if (projectId) {
+        expandProject(projectId);
+        setProjectsByAgent((current) => ({
+          ...current,
+          [agentId]: (current[agentId] ?? baseProjects).map((project) => {
+            const without = project.conversationIds.filter((id) => id !== item.id);
+            if (project.id !== projectId) {
+              return without.length === project.conversationIds.length
+                ? project
+                : { ...project, conversationIds: without };
+            }
+            return { ...project, conversationIds: [...without, item.id] };
+          }),
+        }));
+      }
       if (revision === navigationRevision.current) visit({ agentId, conversationId: item.id });
       setCreation(undefined);
     } catch (error) {
@@ -619,7 +776,7 @@ function Workspace({
                 </p>
               )}
               {showConversationSkeleton ? (
-                <ConversationListSkeleton />
+                <ConversationListSkeleton sidebarDisplay={sidebarDisplay} />
               ) : (
                 <ConversationList
                   items={main ? [main, ...items] : items}
@@ -634,6 +791,26 @@ function Workspace({
                   onContextMenu={(id, target) => setConversationMenu({ id, target })}
                   changing={changingConversation}
                   isBusy={(id) => Boolean(turns[id]?.busy)}
+                  sidebarDisplay={sidebarDisplay}
+                  projects={agentProjects}
+                  collapsedProjects={collapsedProjects}
+                  projectsMenuOpen={Boolean(projectsMenu)}
+                  activeProjectMenuId={
+                    projectMenu && projectMenu.agentId === agent?.id
+                      ? projectMenu.projectId
+                      : undefined
+                  }
+                  canCreateProject={Boolean(agent)}
+                  creatingProjectChat={Boolean(creation && !creation.error)}
+                  onOpenProjectsMenu={(target) => setProjectsMenu(target)}
+                  onCreateProject={() => setProjectDialogOpen(true)}
+                  onToggleProject={toggleProject}
+                  onOpenProjectMenu={(projectId, target) => {
+                    if (agent) setProjectMenu({ agentId: agent.id, projectId, target });
+                  }}
+                  onNewProjectChat={(projectId) => {
+                    if (agent) void newChat(agent.id, projectId);
+                  }}
                 >
                   {agent && conversations.result.status === 'error' && (
                     <PaneMessage title="Couldn’t load chats" onRetry={conversations.refresh}>
@@ -737,20 +914,106 @@ function Workspace({
       {agentDialogOpen && (
         <CreateAgentDialog onCreate={createAgent} onClose={() => setAgentDialogOpen(false)} />
       )}
+      {projectDialogOpen && agent && (
+        <CreateProjectDialog
+          onChooseDirectory={api.chooseProjectDirectory}
+          onCreate={(input) => createProject(agent.id, input)}
+          onClose={() => setProjectDialogOpen(false)}
+        />
+      )}
       {keyDialog}
+      {projectsMenu && (
+        <ContextMenu
+          label="Projects options"
+          target={projectsMenu}
+          actions={[
+            {
+              label: 'Sidebar display',
+              submenu: [
+                {
+                  label: 'Projects',
+                  checked: sidebarDisplay === 'projects',
+                  onSelect: () => updateSidebarDisplay('projects'),
+                },
+                {
+                  label: 'Single view',
+                  checked: sidebarDisplay === 'single',
+                  onSelect: () => updateSidebarDisplay('single'),
+                },
+              ],
+            },
+          ]}
+          onClose={() => setProjectsMenu((open) => (open === projectsMenu ? undefined : open))}
+        />
+      )}
+      {agent && projectMenu && menuProject && (
+        <ContextMenu
+          label={`Actions for ${menuProject.name}`}
+          target={projectMenu.target}
+          actions={[
+            {
+              label: 'Rename project',
+              onSelect: () => setRenamingProject({ agentId: agent.id, project: menuProject }),
+            },
+            {
+              label: 'Delete project',
+              onSelect: () => void deleteProject(agent.id, menuProject.id),
+            },
+          ]}
+          onClose={() => setProjectMenu((open) => (open === projectMenu ? undefined : open))}
+        />
+      )}
+      {renamingProject && (
+        <RenameProjectDialog
+          name={renamingProject.project.name}
+          onClose={() => setRenamingProject(undefined)}
+          onRename={(name) =>
+            renameProject(renamingProject.agentId, renamingProject.project.id, name)
+          }
+        />
+      )}
       {agent && conversationMenu && menuConversation && (
         <ContextMenu
           label={`Actions for ${menuConversation.title}`}
           target={conversationMenu.target}
-          actions={[
-            menuConversation.main
-              ? { label: 'Hide Main Chat', onSelect: () => toggleMainChat(agent.id) }
-              : {
-                  label: 'Rename conversation',
-                  onSelect: () =>
-                    setRenamingConversation({ agentId: agent.id, conversation: menuConversation }),
-                },
-          ]}
+          actions={(() => {
+            if (menuConversation.main) {
+              return [{ label: 'Hide Main Chat', onSelect: () => toggleMainChat(agent.id) }];
+            }
+            const actions: ContextMenuAction[] = [
+              {
+                label: 'Rename conversation',
+                onSelect: () =>
+                  setRenamingConversation({ agentId: agent.id, conversation: menuConversation }),
+              },
+            ];
+            if (agentProjects.length > 0) {
+              const currentProject = agentProjects.find(({ conversationIds }) =>
+                conversationIds.includes(menuConversation.id),
+              );
+              actions.push({
+                label: currentProject ? 'Move to project' : 'Add to project',
+                submenu: [
+                  ...agentProjects.map((project) => ({
+                    label: project.name,
+                    checked: project.id === currentProject?.id,
+                    onSelect: () =>
+                      void assignConversationProject(agent.id, menuConversation.id, project.id),
+                  })),
+                  ...(currentProject
+                    ? [
+                        {
+                          label: 'Remove from project',
+                          onSelect: () =>
+                            void assignConversationProject(agent.id, menuConversation.id, null),
+                        },
+                      ]
+                    : []),
+                ],
+              });
+            }
+            return actions;
+          })()}
           onClose={() =>
             setConversationMenu((open) => (open === conversationMenu ? undefined : open))
           }

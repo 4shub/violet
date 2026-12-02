@@ -20,7 +20,7 @@ declare global {
       ): () => void;
     };
     violetPlatform?: string;
-    violetContextMenu?: (request: ContextMenuRequest) => Promise<number | undefined>;
+    violetContextMenu?: (request: ContextMenuRequest) => Promise<number[] | undefined>;
   }
 }
 
@@ -55,7 +55,18 @@ export const chat = {
     scheduledFor?: string,
   ) => window.violet.changeSchedule(agentId, scheduleId, action, scheduledFor),
   listMessages: (conversationId: string) => window.violet.listMessages(conversationId),
-  createConversation: (agentId: string) => window.violet.createConversation(agentId),
+  createConversation: (agentId: string, projectId?: string) =>
+    window.violet.createConversation(agentId, projectId),
+  listProjects: (agentId: string) => window.violet.listProjects(agentId),
+  chooseProjectDirectory: () => window.violet.chooseProjectDirectory(),
+  createProject: (...args: Parameters<ChatApi['createProject']>) =>
+    window.violet.createProject(...args),
+  renameProject: (...args: Parameters<ChatApi['renameProject']>) =>
+    window.violet.renameProject(...args),
+  deleteProject: (...args: Parameters<ChatApi['deleteProject']>) =>
+    window.violet.deleteProject(...args),
+  setConversationProject: (...args: Parameters<ChatApi['setConversationProject']>) =>
+    window.violet.setConversationProject(...args),
   listModels: () => window.violet.listModels(),
   getSubscriptionUsage: (providerName: string) => window.violet.getSubscriptionUsage(providerName),
   listModelCatalog: () => window.violet.listModelCatalog(),
@@ -94,6 +105,7 @@ export function createCloudChat(workspaceId: string): ChatApi {
     },
     getCloudAccount: chat.getCloudAccount,
     updateCloudAccount: chat.updateCloudAccount,
+    chooseProjectDirectory: chat.chooseProjectDirectory,
     getSubscriptionUsage: () => Promise.resolve([]),
   };
 }
