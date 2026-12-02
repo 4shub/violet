@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  firstMessageTitle,
   messagePreview,
   type ChatApi,
   type ChatInput,
@@ -12,6 +13,7 @@ export interface Turn {
   agentId: string;
   busy: boolean;
   messages: Message[];
+  pendingConversation?: Conversation;
   error?: string;
 }
 
@@ -32,13 +34,31 @@ export function useTurns(api: ChatApi) {
     [api],
   );
 
-  function send(agentId: string, id: string, input: ChatInput, messages: Message[]) {
+  function send(
+    agentId: string,
+    conversation: Conversation,
+    input: ChatInput,
+    messages: Message[],
+  ) {
+    const { id } = conversation;
     if (running.current.has(id)) return false;
     running.current.add(id);
     const base: Message[] = input.questionAnswer
       ? messages
       : [...messages, { id: crypto.randomUUID(), role: 'user', text: messagePreview(input) }];
-    setTurns((current) => ({ ...current, [id]: { agentId, busy: true, messages: base } }));
+    const pendingConversation =
+      conversation.draft && !input.questionAnswer
+        ? {
+            ...conversation,
+            draft: false,
+            title: firstMessageTitle(input),
+            lastMessageAt: new Date().toISOString(),
+          }
+        : undefined;
+    setTurns((current) => ({
+      ...current,
+      [id]: { agentId, busy: true, messages: base, pendingConversation },
+    }));
 
     void api.send(id, input).then(
       (result) => {

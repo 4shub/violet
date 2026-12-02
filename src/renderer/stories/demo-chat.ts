@@ -1,4 +1,5 @@
 import {
+  firstMessageTitle,
   mainChat,
   messagePreview,
   type Agent,
@@ -525,7 +526,7 @@ export function createDemoChat(scenario: Scenario): ChatApi {
       if (!item) return { messages };
       const conversation = {
         ...item,
-        title: item.draft ? messagePreview(input).replace(/\s+/g, ' ').slice(0, 64) : item.title,
+        title: item.draft ? firstMessageTitle(input) : item.title,
         lastMessageAt: new Date().toISOString(),
         draft: false,
       };
