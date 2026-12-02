@@ -287,8 +287,9 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
   const desktop = await launch(profile);
   try {
     const contextMenu = await captureContextMenu(desktop);
+    const command = `printf '%s\\n' 'hello  world'\nprintf '%s\\n' '${'hello  world '.repeat(20)}'`;
     const { home, directory } = await desktop.evaluate(
-      ({ app, dialog, nativeImage, safeStorage }) => {
+      ({ app, dialog, ipcMain, nativeImage, safeStorage }, command) => {
         const agentId = 'agent-a3427b23-82d0-4e58-a231-a42381911210';
         const conversationId = 'conv-e3427b23-82d0-4e58-a231-a42381911212';
         const olderConversationId = 'conv-e3427b23-82d0-4e58-a231-a42381911213';
@@ -317,6 +318,18 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
           ],
         };
         let asked = false;
+        const continueThinking = new Promise<void>((resolve) =>
+          ipcMain.once('violet-test:continue-thinking', () => resolve()),
+        );
+        const continueTools = new Promise<void>((resolve) =>
+          ipcMain.once('violet-test:continue-tools', () => resolve()),
+        );
+        const finishCommand = new Promise<void>((resolve) =>
+          ipcMain.once('violet-test:finish-command', () => resolve()),
+        );
+        const finishTool = new Promise<void>((resolve) =>
+          ipcMain.once('violet-test:finish-tool', () => resolve()),
+        );
         let answerNotification = '';
         let juniperFavorite = true;
         let olderFavorite = true;
@@ -648,6 +661,40 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
                 return;
               }
               yield { type: 'reasoning', content: 'Search the notes.', uuid: 'live-thinking' };
+              await continueThinking;
+              yield {
+                type: 'tool_call',
+                toolName: 'Read',
+                toolCallId: 'live-read',
+                toolInput: { file_path: '/workspace/README.md' },
+                uuid: 'live-read-call',
+              };
+              await continueTools;
+              yield {
+                type: 'tool_result',
+                toolCallId: 'live-read',
+                content: 'Workspace notes.',
+                isError: false,
+                uuid: 'live-read-result',
+              };
+              yield {
+                type: 'tool_call',
+                toolName: 'exec_command',
+                toolCallId: 'live-command',
+                toolInput: {
+                  cmd: command,
+                  description: 'Print a greeting',
+                },
+                uuid: 'live-command-call',
+              };
+              await finishCommand;
+              yield {
+                type: 'tool_result',
+                toolCallId: 'live-command',
+                content: 'hello  world',
+                isError: false,
+                uuid: 'live-command-result',
+              };
               yield {
                 type: 'tool_call',
                 toolName: 'search_notes',
@@ -655,6 +702,7 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
                 toolInput: { query: 'meeting' },
                 uuid: 'live-tool-call',
               };
+              await finishTool;
               yield {
                 type: 'tool_result',
                 toolCallId: 'live-tool',
@@ -675,6 +723,7 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
         };
         return { home, directory };
       },
+      command,
     );
 
     const window = await desktop.firstWindow();
@@ -868,15 +917,35 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
     await thisDevice.click();
     await executionEnvironments.getByRole('button', { name: 'Cloud', exact: true }).click();
     await composer.fill('Test cloud streaming');
+    await window.emulateMedia({ reducedMotion: 'no-preference' });
     await sendMessage.click();
+    await expect(
+      transcript.locator('summary .activity-shimmer', { hasText: 'Thinking…' }),
+    ).toHaveCSS('animation-name', 'thinking-shimmer');
+    await desktop.evaluate(({ ipcMain }) => ipcMain.emit('violet-test:continue-thinking'));
+    const liveAction = transcript.locator('summary .activity-shimmer');
+    await expect(liveAction).toHaveText('Reading README.md');
+    await expect(liveAction).toHaveCSS('animation-name', 'thinking-shimmer');
+    await desktop.evaluate(({ ipcMain }) => ipcMain.emit('violet-test:continue-tools'));
+    await expect(liveAction).toHaveJSProperty(
+      'textContent',
+      `Running ${command.replace('\n', ' ')}…`,
+    );
+    await expect(liveAction).toHaveCSS('text-wrap-mode', 'nowrap');
+    await expect(liveAction).toHaveCSS('text-overflow', 'ellipsis');
+    expect(await liveAction.evaluate((label) => label.scrollWidth > label.clientWidth)).toBe(true);
+    await desktop.evaluate(({ ipcMain }) => ipcMain.emit('violet-test:finish-command'));
+    await expect(liveAction).toHaveText('Running search notes');
+    await desktop.evaluate(({ ipcMain }) => ipcMain.emit('violet-test:finish-tool'));
     await expect(window.getByText('Streaming from the cloud fixture.')).toBeVisible();
+    await expect(transcript.locator('.activity-shimmer')).toHaveCount(0);
     await expect(window.getByRole('button', { name: 'Stop response' })).toBeVisible();
     await expect(transcript.getByRole('status').filter({ hasText: 'Thinking…' })).toHaveCount(0);
     const liveThinking = transcript.locator('details').filter({ hasText: 'Search the notes.' });
     await liveThinking.locator('summary').click();
     await expect(liveThinking.getByText('Search the notes.')).toBeVisible();
     const liveWork = transcript.locator('.message-activity').filter({ hasText: 'search_notes' });
-    const liveTool = liveWork.locator('.tool-call');
+    const liveTool = liveWork.locator('.tool-call').filter({ hasText: 'search_notes' });
     await expect(liveTool).toBeHidden();
     await liveWork.getByText(/^Worked for /).click();
     await expect(liveTool.getByText('Completed', { exact: true })).toBeVisible();
