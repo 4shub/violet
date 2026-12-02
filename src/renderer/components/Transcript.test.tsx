@@ -1,0 +1,161 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import type { Message } from '../../shared/chat';
+import { ActivityGroup, groupMessages, type MessageGroup } from './Transcript';
+
+describe('groupMessages', () => {
+  it('merges interleaved thinking and tool calls into one activity group', () => {
+    const messages: Message[] = [
+      { id: 'u1', role: 'user', text: 'Check the repo' },
+      { id: 'r1', role: 'reasoning', text: 'Read README first.' },
+      { id: 't1', role: 'tool', name: 'Read', argumentsComplete: true },
+      { id: 'r2', role: 'reasoning', text: 'Now run the tests.' },
+      { id: 't2', role: 'tool', name: 'Bash', argumentsComplete: true },
+      { id: 'a1', role: 'assistant', text: 'All tests passed.' },
+      { id: 'r3', role: 'reasoning', text: 'Follow-up thought.' },
+    ];
+
+    const groups = groupMessages(messages);
+    expect(groups.map((group) => group.map(({ id }) => id))).toEqual([
+      ['u1'],
+      ['r1', 't1', 'r2', 't2'],
+      ['a1'],
+      ['r3'],
+    ]);
+  });
+});
+
+describe('ActivityGroup', () => {
+  it('renders interleaved thinking and tool calls inside one Worked collapsible', () => {
+    const group: MessageGroup = [
+      {
+        id: 'r1',
+        role: 'reasoning',
+        text: 'First check the file.',
+        startedAt: 1_000,
+        finishedAt: 3_000,
+      },
+      {
+        id: 't1',
+        role: 'tool',
+        name: 'Read',
+        argumentsText: '{"file_path":"/workspace/README.md"}',
+        argumentsComplete: true,
+        startedAt: 3_000,
+        finishedAt: 9_000,
+        result: { content: 'ok', isError: false },
+      },
+      {
+        id: 'r2',
+        role: 'reasoning',
+        text: 'Now search the notes.',
+        startedAt: 9_000,
+        finishedAt: 13_000,
+      },
+    ];
+
+    const html = renderToStaticMarkup(
+      <ActivityGroup
+        group={group}
+        next={{ id: 'a1', role: 'assistant', text: 'Done.', startedAt: 13_000 }}
+        busy={false}
+        expanded={new Set(['r1'])}
+        onToggle={vi.fn()}
+      />,
+    );
+
+    expect(html).toContain('<summary>Worked for 12 seconds</summary>');
+    expect(html.indexOf('First check the file.')).toBeLessThan(html.indexOf('Read'));
+    expect(html.indexOf('Read')).toBeLessThan(html.indexOf('Now search the notes.'));
+  });
+
+  it('uses Thought when a completed group only has reasoning', () => {
+    const group: MessageGroup = [
+      { id: 'r1', role: 'reasoning', text: 'Just thinking.', startedAt: 1_000, finishedAt: 4_000 },
+    ];
+
+    const html = renderToStaticMarkup(
+      <ActivityGroup
+        group={group}
+        next={{ id: 'a1', role: 'assistant', text: 'Done.', startedAt: 4_000 }}
+        busy={false}
+        expanded={new Set()}
+        onToggle={vi.fn()}
+      />,
+    );
+
+    expect(html).toContain('<summary>Thought for 3 seconds</summary>');
+  });
+
+  it('does not leak a much later message timestamp onto an earlier saved reasoning entry', () => {
+    const group: MessageGroup = [
+      { id: 'r1', role: 'reasoning', text: 'Look up the doc.', startedAt: 1_000 },
+      {
+        id: 't1',
+        role: 'tool',
+        name: 'get_document',
+        argumentsComplete: true,
+        startedAt: 2_000,
+        finishedAt: 6_000,
+        result: { content: 'not found', isError: true },
+      },
+    ];
+
+    const html = renderToStaticMarkup(
+      <ActivityGroup
+        group={group}
+        next={{ id: 'u2', role: 'user', text: 'Next day message', startedAt: 3_600_000 }}
+        busy={false}
+        expanded={new Set()}
+        onToggle={vi.fn()}
+      />,
+    );
+
+    expect(html).toContain('<summary>Worked for 5 seconds</summary>');
+  });
+
+  it('shows live tool labels and Thinking while active', () => {
+    const reasoning: Message = {
+      id: 'r1',
+      role: 'reasoning',
+      text: 'Check README.',
+      startedAt: 1_000,
+      finishedAt: 2_000,
+    };
+    const runningTool: Extract<Message, { role: 'tool' }> = {
+      id: 't1',
+      role: 'tool',
+      name: 'Read',
+      argumentsText: '{"file_path":"/workspace/README.md"}',
+      argumentsComplete: true,
+      startedAt: 2_000,
+    };
+    const finishedTool: Extract<Message, { role: 'tool' }> = {
+      ...runningTool,
+      finishedAt: 4_000,
+      result: { content: 'ok', isError: false },
+    };
+
+    const duringTool = renderToStaticMarkup(
+      <ActivityGroup
+        group={[reasoning, runningTool]}
+        busy
+        expanded={new Set()}
+        onToggle={vi.fn()}
+      />,
+    );
+    expect(duringTool).toContain('activity-shimmer');
+    expect(duringTool).toContain('Reading README.md');
+
+    const afterToolWhileWaiting = renderToStaticMarkup(
+      <ActivityGroup
+        group={[reasoning, finishedTool]}
+        busy
+        expanded={new Set()}
+        onToggle={vi.fn()}
+      />,
+    );
+    expect(afterToolWhileWaiting).toContain('activity-shimmer');
+    expect(afterToolWhileWaiting).toContain('Thinking…');
+  });
+});

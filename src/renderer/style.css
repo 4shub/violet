@@ -2188,6 +2188,7 @@ span.activity-shimmer {
   gap: 8px;
 }
 .message-markdown {
+  min-width: 0;
   line-height: var(--line-height-body);
   overflow-wrap: anywhere;
 }
