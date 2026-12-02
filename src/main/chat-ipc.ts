@@ -1,4 +1,5 @@
 import {
+  app,
   BrowserWindow,
   dialog,
   ipcMain,
@@ -21,7 +22,7 @@ import {
 } from '@letta-ai/letta-code/ask-user-question';
 import { randomUUID } from 'node:crypto';
 import { realpath, stat } from 'node:fs/promises';
-import { isAbsolute } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import {
   channels,
   cloudChannel,
@@ -41,6 +42,7 @@ import {
   type TurnResult,
   type TurnUpdate,
 } from '../shared/chat';
+import type { NewProject } from '../shared/projects';
 import { loadAgentAvatar, loadMemoryAvatar, prepareAgentAvatar } from './agent-avatars';
 import type { LocalRuntime } from './local-runtime';
 import { getConversationDirectory, setConversationDirectory } from './conversation-directories';
@@ -63,6 +65,7 @@ import {
 } from './cloud-schedules';
 import { listCloudMemory, listCloudMemoryHistory, listMemory, listMemoryHistory } from './memory';
 import { listConversationPins, setConversationPin } from './conversation-pins';
+import { createProjectStore } from './projects';
 import { changeSchedule, deleteSchedule, listSchedules, saveSchedule } from './schedules';
 
 const chatGptProviderId = 'openai-codex-oauth';
@@ -163,6 +166,7 @@ export function registerChatIpc(
 ) {
   const active = new Map<string, { session?: LettaCodeSession; stopped: boolean }>();
   const openingDrafts = new Map<string, Promise<Conversation>>();
+  const projectStore = createProjectStore(() => join(app.getPath('userData'), 'projects'));
 
   function handle<T>(
     channel: string,
@@ -251,6 +255,52 @@ export function registerChatIpc(
     await setConversationDirectory(key, directory);
     return directory;
   });
+
+  handle(channels.chooseProjectDirectory, async (sender) => {
+    const window = BrowserWindow.fromWebContents(sender);
+    if (!window) throw new Error('Couldn’t open the folder picker.');
+    const result = await dialog.showOpenDialog(window, {
+      title: 'Choose project repository',
+      defaultPath: app.getPath('home'),
+      properties: ['openDirectory'],
+    });
+    const selected = result.filePaths[0];
+    if (result.canceled || !selected) return;
+    const directory = await realpath(selected);
+    if (!(await stat(directory)).isDirectory()) throw new Error('Choose an existing folder.');
+    return directory;
+  });
+
+  function handleScopedProject<T>(
+    channel: string,
+    action: (scopeKey: string, ...args: unknown[]) => Promise<T>,
+  ) {
+    handle(channel, (_sender, agentId, ...args) => action(readId(agentId), ...args));
+    handle(cloudChannel(channel), async (_sender, rawWorkspaceId, agentId, ...args) => {
+      const workspaceId = readId(rawWorkspaceId);
+      await getCloudCredential(workspaceId);
+      return action(scopedId(workspaceId, readId(agentId)), ...args);
+    });
+  }
+
+  handleScopedProject(channels.projects, (scopeKey) => projectStore.listProjects(scopeKey));
+  handleScopedProject(channels.createProject, (scopeKey, input) => {
+    if (!input || typeof input !== 'object') throw new Error('Invalid project details.');
+    return projectStore.createProject(scopeKey, input as NewProject);
+  });
+  handleScopedProject(channels.renameProject, (scopeKey, projectId, name) =>
+    projectStore.renameProject(scopeKey, readId(projectId), typeof name === 'string' ? name : ''),
+  );
+  handleScopedProject(channels.deleteProject, (scopeKey, projectId) =>
+    projectStore.deleteProject(scopeKey, readId(projectId)),
+  );
+  handleScopedProject(channels.setConversationProject, (scopeKey, conversationId, projectId) =>
+    projectStore.setConversationProject(
+      scopeKey,
+      readId(conversationId),
+      projectId === null ? null : readId(projectId),
+    ),
+  );
 
   function handleCloudRequest<T>(
     channel: string,
@@ -694,9 +744,22 @@ export function registerChatIpc(
     },
   );
 
-  async function openDraft(client: LettaAgentClient, agentId: string): Promise<Conversation> {
+  async function openDraft(
+    client: LettaAgentClient,
+    agentId: string,
+    workspaceId: string | undefined,
+    projectId?: string,
+  ): Promise<Conversation> {
+    const scopeKey = scopedId(workspaceId, agentId);
+    const allProjects = await projectStore.listProjects(scopeKey);
+    const project = projectId ? allProjects.find(({ id }) => id === projectId) : undefined;
+    if (projectId && !project) throw new Error('Project not found.');
+    const projectConversationIds = project ? new Set(project.conversationIds) : undefined;
+    const assignedIds = new Set(allProjects.flatMap(({ conversationIds }) => conversationIds));
+
     const limit = 100;
     let after: string | undefined;
+    let draft: Conversation | undefined;
     for (;;) {
       const conversations = await client.conversations.list({
         agentId,
@@ -705,31 +768,51 @@ export function registerChatIpc(
         after,
       });
       for (const conversation of conversations) {
+        const matchesScope = projectConversationIds
+          ? projectConversationIds.has(conversation.id)
+          : !assignedIds.has(conversation.id);
         if (
+          matchesScope &&
           !conversation.archived &&
           isUntitledConversation(conversation) &&
           !(await history(client, conversation.id)).messages.length
         ) {
-          return { ...conversationSummary(conversation), draft: true };
+          draft = { ...conversationSummary(conversation), draft: true };
+          break;
         }
       }
+      if (draft) break;
       const next = conversations.at(-1)?.id;
       if (conversations.length < limit || !next || after === next) break;
       after = next;
     }
-    return { ...conversationSummary(await client.conversations.create({ agentId })), draft: true };
+    draft ??= {
+      ...conversationSummary(await client.conversations.create({ agentId })),
+      draft: true,
+    };
+    if (project) {
+      await setConversationDirectory(scopedId(workspaceId, draft.id), project.directory);
+      await projectStore.setConversationProject(scopeKey, draft.id, project.id);
+    }
+    return draft;
   }
 
-  handleWorkspace(channels.newConversation, (_sender, client, workspaceId, rawAgentId) => {
-    const agentId = readId(rawAgentId);
-    const key = scopedId(workspaceId, agentId);
-    const pending = openingDrafts.get(key);
-    if (pending) return pending;
+  handleWorkspace(
+    channels.newConversation,
+    (_sender, client, workspaceId, rawAgentId, rawProjectId) => {
+      const agentId = readId(rawAgentId);
+      const projectId = rawProjectId === undefined ? undefined : readId(rawProjectId);
+      const key = `${scopedId(workspaceId, agentId)}:${projectId ?? ''}`;
+      const pending = openingDrafts.get(key);
+      if (pending) return pending;
 
-    const draft = openDraft(client, agentId).finally(() => openingDrafts.delete(key));
-    openingDrafts.set(key, draft);
-    return draft;
-  });
+      const draft = openDraft(client, agentId, workspaceId, projectId).finally(() =>
+        openingDrafts.delete(key),
+      );
+      openingDrafts.set(key, draft);
+      return draft;
+    },
+  );
 
   handleWorkspace(
     channels.messages,

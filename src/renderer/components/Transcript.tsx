@@ -63,7 +63,9 @@ function ToolCall({
   const { name, argumentsText, argumentsComplete, result } = message;
   let status = 'No result';
   if (result) status = result.isError ? 'Failed' : 'Completed';
-  else if (active) status = argumentsComplete ? 'Running…' : 'Receiving arguments…';
+  else if (active && message.finishedAt === undefined) {
+    status = argumentsComplete ? 'Running…' : 'Receiving arguments…';
+  }
 
   return (
     <ActivityDisclosure
@@ -236,19 +238,19 @@ function toolActivityLabel({
   return label.length > 80 ? `${label.slice(0, 79).trimEnd()}…` : label;
 }
 
-type MessageGroup = [Message, ...Message[]];
+export type MessageGroup = [Message, ...Message[]];
 
-function groupMessages(messages: readonly Message[]) {
+export function groupMessages(messages: readonly Message[]) {
   const groups: MessageGroup[] = [];
   for (const message of messages) {
     const last = groups.at(-1);
-    if (last && isActivity(message) && last[0]?.role === message.role) last.push(message);
+    if (last && isActivity(message) && isActivity(last[0])) last.push(message);
     else groups.push([message]);
   }
   return groups;
 }
 
-function ActivityGroup({
+export function ActivityGroup({
   group,
   next,
   busy,
@@ -262,32 +264,36 @@ function ActivityGroup({
   onToggle: (id: string, open: boolean) => void;
 }) {
   const [message] = group;
-  const { id, role } = message;
-  const latestTool =
-    busy && !next
-      ? group.findLast(
-          (entry): entry is Extract<Message, { role: 'tool' }> =>
-            entry.role === 'tool' && !entry.result && entry.finishedAt === undefined,
-        )
-      : undefined;
-  const active =
-    busy &&
-    !next &&
-    (latestTool !== undefined ||
-      (role === 'reasoning' && group.some((entry) => entry.finishedAt === undefined)));
+  const { id } = message;
+  const active = busy && !next;
+  const latestTool = active
+    ? group.findLast(
+        (entry): entry is Extract<Message, { role: 'tool' }> =>
+          entry.role === 'tool' && !entry.result && entry.finishedAt === undefined,
+      )
+    : undefined;
+  const hasTools = group.some((entry) => entry.role === 'tool');
 
-  const end = group.reduce<number | undefined>((latest, entry) => {
-    const time = entry.finishedAt ?? next?.startedAt;
+  const start = group.reduce<number | undefined>(
+    (earliest, entry) =>
+      entry.startedAt === undefined
+        ? earliest
+        : Math.min(earliest ?? entry.startedAt, entry.startedAt),
+    undefined,
+  );
+  const end = group.reduce<number | undefined>((latest, entry, index) => {
+    const following = index + 1 < group.length ? group[index + 1] : next;
+    const time = entry.finishedAt ?? following?.startedAt;
     return time === undefined ? latest : Math.max(latest ?? time, time);
   }, undefined);
-  const elapsed = elapsedTime(message.startedAt, end);
+  const elapsed = elapsedTime(start, end);
   let label: ReactNode;
-  if (role === 'reasoning') {
-    label = active ? 'Thinking…' : elapsed ? `Thought for ${elapsed}` : 'Thought';
-  } else if (latestTool) {
-    label = toolActivityLabel(latestTool);
-  } else {
+  if (active) {
+    label = latestTool ? toolActivityLabel(latestTool) : 'Thinking…';
+  } else if (hasTools) {
     label = elapsed ? `Worked for ${elapsed}` : 'Worked';
+  } else {
+    label = elapsed ? `Thought for ${elapsed}` : 'Thought';
   }
 
   return (
