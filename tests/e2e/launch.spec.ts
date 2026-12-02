@@ -696,6 +696,11 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
                 uuid: 'live-command-result',
               };
               yield {
+                type: 'reasoning',
+                content: 'Now look up the meeting note.',
+                uuid: 'live-thinking-next',
+              };
+              yield {
                 type: 'tool_call',
                 toolName: 'search_notes',
                 toolCallId: 'live-tool',
@@ -845,12 +850,13 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
     await expect(skill.locator('pre')).toBeVisible();
     await skillSummary.click();
     await expect(skill).toHaveJSProperty('open', false);
-    await transcript.getByText('Thought for 1 second', { exact: true }).click();
-    await expect(transcript.getByText('Look up the document.')).toBeVisible();
-    const savedWork = transcript.locator('.message-activity').filter({ hasText: 'get_document' });
+    const savedWork = transcript.locator('.message-activity');
+    await expect(savedWork).toHaveCount(1);
     const savedTool = savedWork.locator('.tool-call');
+    await expect(savedWork.getByText('Look up the document.')).toBeHidden();
     await expect(savedTool).toBeHidden();
     await savedWork.getByText('Worked for 1 second', { exact: true }).click();
+    await expect(savedWork.getByText('Look up the document.')).toBeVisible();
     await savedTool.locator('summary').click();
     await expect(savedTool.getByText('Failed', { exact: true })).toBeVisible();
     await expect(savedTool.getByText('Document not found.')).toBeVisible();
@@ -941,13 +947,14 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
     await expect(transcript.locator('.activity-shimmer')).toHaveCount(0);
     await expect(window.getByRole('button', { name: 'Stop response' })).toBeVisible();
     await expect(transcript.getByRole('status').filter({ hasText: 'Thinking…' })).toHaveCount(0);
-    const liveThinking = transcript.locator('details').filter({ hasText: 'Search the notes.' });
-    await liveThinking.locator('summary').click();
-    await expect(liveThinking.getByText('Search the notes.')).toBeVisible();
+    await expect(transcript.locator('.message-activity')).toHaveCount(2);
     const liveWork = transcript.locator('.message-activity').filter({ hasText: 'search_notes' });
     const liveTool = liveWork.locator('.tool-call').filter({ hasText: 'search_notes' });
+    await expect(liveWork.getByText('Search the notes.')).toBeHidden();
     await expect(liveTool).toBeHidden();
     await liveWork.getByText(/^Worked for /).click();
+    await expect(liveWork.getByText('Search the notes.')).toBeVisible();
+    await expect(liveWork.getByText('Now look up the meeting note.')).toBeVisible();
     await expect(liveTool.getByText('Completed', { exact: true })).toBeVisible();
     await expect(liveTool.locator('summary')).toHaveCount(1);
     await liveTool.locator('summary').click();
