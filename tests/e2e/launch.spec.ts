@@ -1685,7 +1685,7 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
         .toBeGreaterThan(0);
       await expect(composer).toHaveValue('Say hello.');
       await window.emulateMedia({ reducedMotion: 'no-preference' });
-      const sendAttempts = await desktop.evaluateHandle(({ app }) => {
+      const turn = await desktop.evaluateHandle(({ app }) => {
         const { createRequire } = process.getBuiltinModule('node:module');
         const load = createRequire(`${app.getAppPath()}/package.json`);
         const { LettaAgentClient } = load(
@@ -1693,27 +1693,29 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
         ) as typeof import('@letta-ai/letta-agent-sdk');
         // eslint-disable-next-line @typescript-eslint/unbound-method -- The wrapper forwards the live client with call().
         const resumeSession = LettaAgentClient.prototype.resumeSession;
-        const sentIds: (string | undefined)[] = [];
-        let opened = 0;
+        const observed: {
+          deadline?: number | null;
+          sentIds: (string | undefined)[];
+        } = { sentIds: [] };
         LettaAgentClient.prototype.resumeSession = function (...args) {
           const session = resumeSession.call(this, ...args);
-          if (++opened === 1) {
-            // Speed up the real SDK deadline without shortening app-server control requests.
-            const { turns } = session as LettaCodeSession & {
-              turns: { requestTimeoutMs: number };
-            };
-            turns.requestTimeoutMs = 3_000;
-          } else {
-            LettaAgentClient.prototype.resumeSession = resumeSession;
-          }
+          const { turns } = session as LettaCodeSession & {
+            turns: { requestTimeoutMs?: number };
+          };
+          observed.deadline = turns.requestTimeoutMs ?? null;
           const send = session.send.bind(session);
           session.send = async (...input) => {
             await send(...input);
-            sentIds.push(input[1]?.otid);
+            observed.sentIds.push(input[1]?.otid);
           };
           return session;
         };
-        return sentIds;
+        return {
+          observed,
+          stopObserving() {
+            LettaAgentClient.prototype.resumeSession = resumeSession;
+          },
+        };
       });
       await composer.press('Enter');
       const recent = conversations.getByRole('list', { name: 'Recent' });
@@ -1745,12 +1747,7 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await repliedChat.click();
       await expect(thinking).toBeVisible();
       await lyra.click();
-      await expect
-        .poll(() => sendAttempts.jsonValue(), { timeout: 20_000 })
-        .toEqual([expect.any(String), expect.any(String)]);
-      const [originalId, retryId] = await sendAttempts.jsonValue();
-      expect(originalId).toBeTruthy();
-      expect(retryId).toBe(originalId);
+      expect(await turn.evaluate(({ observed }) => observed.deadline)).toBeNull();
       releaseReply?.();
       await expect(atlas.locator('.agent-activity')).toHaveCount(0, { timeout: 25_000 });
       await atlas.click();
@@ -1761,6 +1758,11 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       expect(downstreamRequest).toContain('Violet attachment fixture.');
       expect(downstreamRequest).toContain('Violet dropped file fixture.');
       expect(downstreamRequest).toContain('Attachment: pasted-image.png');
+      const sentIds = await turn.evaluate((probe) => {
+        probe.stopObserving();
+        return probe.observed.sentIds;
+      });
+      expect(sentIds).toEqual([expect.any(String)]);
       expect(downstreamRequest.match(/Say hello\./g)).toHaveLength(1);
       await expect(window.getByRole('article').getByText('Say hello.')).toHaveCount(1);
       await expect(window.getByText('Timed out waiting for app-server turn')).toHaveCount(0);

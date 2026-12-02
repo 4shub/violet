@@ -11,7 +11,11 @@ import { cloudApiUrl } from './cloud-runtime';
 const runFile = promisify(execFile);
 
 export class LocalRuntime {
-  private startup?: Promise<{ client: LettaAgentClient; options: AppServerClientOptions }>;
+  private startup?: Promise<{
+    client: LettaAgentClient;
+    turnClient: LettaAgentClient;
+    options: AppServerClientOptions;
+  }>;
   private stopServer?: () => void;
   private closing = false;
   private providerSignIn?: AbortController;
@@ -26,11 +30,15 @@ export class LocalRuntime {
     return (await this.connection()).client;
   }
 
-  cloudClient(workspaceId: string, apiKey: string): Promise<LettaAgentClient> {
+  async turnClient(): Promise<LettaAgentClient> {
+    return (await this.connection()).turnClient;
+  }
+
+  cloudTurnClient(workspaceId: string, apiKey: string): Promise<LettaAgentClient> {
     if (this.closing) return Promise.reject(new Error('Violet is closing.'));
     this.retainCloudWorkspace(workspaceId);
     this.cloudRuntime ??= { workspaceId, runtime: new LocalRuntime(this.cliPath, apiKey) };
-    return this.cloudRuntime.runtime.client();
+    return this.cloudRuntime.runtime.turnClient();
   }
 
   retainCloudWorkspace(workspaceId?: string) {
@@ -181,10 +189,14 @@ export class LocalRuntime {
       });
     });
 
-    const options = { url, authToken, requestTimeoutMs: 120_000 };
+    const connection = { url, authToken };
+    const options = { ...connection, requestTimeoutMs: 120_000 };
     return {
       options,
       client: new LettaAgentClient({ backend: 'remote', ...options, pinGlobalAgent: false }),
+      // The SDK treats requestTimeoutMs as a hard turn deadline. Without it,
+      // turns can keep streaming and App Server requests use their own default timeout.
+      turnClient: new LettaAgentClient({ backend: 'remote', ...connection, pinGlobalAgent: false }),
     };
   }
 }
