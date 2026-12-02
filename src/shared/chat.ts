@@ -139,6 +139,15 @@ export function messagePreview(input: ChatInput) {
     .join('\n');
 }
 
+export function queuedMessagePreview(input: ChatInput) {
+  return messagePreview(input).replace(/\s+/g, ' ').trim();
+}
+
+export interface QueuedMessage {
+  id: string;
+  text: string;
+}
+
 export function firstMessageTitle(input: ChatInput) {
   const text = input.text || input.attachments[0]?.name || 'New chat';
   return Array.from(text.replace(/\s+/g, ' ')).slice(0, 64).join('');
@@ -170,7 +179,8 @@ export type Message = MessageTiming &
 
 export interface TurnUpdate {
   conversationId: string;
-  messages: Message[];
+  messages?: Message[];
+  queue?: QueuedMessage[];
 }
 
 export interface TurnResult {
@@ -258,6 +268,12 @@ export interface ChatApi {
   disconnectProvider: (providerId: string, providerName: string) => Promise<void>;
   cancelProviderSignIn: () => Promise<void>;
   send: (conversationId: string, input: ChatInput) => Promise<TurnResult>;
+  queue: (
+    conversationId: string,
+    input: ChatInput,
+    itemId?: string,
+  ) => Promise<QueuedMessage | null>;
+  unqueue: (conversationId: string, itemId: string) => Promise<boolean>;
   stop: (conversationId: string) => Promise<void>;
   onTurnUpdate: (listener: (update: TurnUpdate) => void) => () => void;
 }
@@ -297,6 +313,8 @@ export const channels = {
   disconnectProvider: 'violet:disconnect-provider',
   cancelProviderSignIn: 'violet:cancel-provider-sign-in',
   send: 'violet:send',
+  queue: 'violet:queue',
+  unqueue: 'violet:unqueue',
   stop: 'violet:stop',
   turn: 'violet:turn',
 } as const;

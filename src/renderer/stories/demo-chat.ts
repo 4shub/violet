@@ -2,11 +2,14 @@ import {
   firstMessageTitle,
   mainChat,
   messagePreview,
+  queuedMessagePreview,
   type Agent,
   type ChatApi,
+  type ChatInput,
   type CloudAccountStatus,
   type Conversation,
   type Message,
+  type QueuedMessage,
   type TurnUpdate,
 } from '../../shared/chat';
 import type { MemoryCommit, MemoryFile } from '../../shared/memory';
@@ -279,6 +282,7 @@ export function createDemoChat(scenario: Scenario): ChatApi {
     },
   ];
   const listeners = new Set<(update: TurnUpdate) => void>();
+  const activeQueues = new Map<string, Array<{ id: string; text: string; input: ChatInput }>>();
   let sequence = 0;
   const projectStore: Array<Project & { agentId: string }> = [];
   const toProject = (entry: Project & { agentId: string }): Project => ({
@@ -556,46 +560,73 @@ export function createDemoChat(scenario: Scenario): ChatApi {
     cancelProviderSignIn: () => Promise.resolve(),
     send: async (id, input) => {
       inactive.delete(id);
-      const user: Message = { id: `user-${++sequence}`, role: 'user', text: messagePreview(input) };
-      const reply: Message = { id: `assistant-${++sequence}`, role: 'assistant', text: '' };
-      const before = [...(history.get(id) ?? []), user];
-      let messages = before;
+      const queueEntries: Array<{ id: string; text: string; input: ChatInput }> = [];
+      activeQueues.set(id, queueEntries);
+      let messages = [...(history.get(id) ?? [])];
+      function queueSnapshot(): QueuedMessage[] {
+        return queueEntries.map(({ id: itemId, text }) => ({ id: itemId, text }));
+      }
       function publish(next: Message[]) {
         messages = next;
-        for (const listener of listeners) listener({ conversationId: id, messages });
-      }
-
-      if (scenario === 'chatActivity') {
-        for (const stage of activityStages(user.id)) {
-          if (inactive.has(id)) break;
-          publish([...before, ...stage.messages]);
-          await new Promise((resolve) => setTimeout(resolve, stage.duration));
+        for (const listener of listeners) {
+          listener({ conversationId: id, messages, queue: queueSnapshot() });
         }
       }
 
-      const activity = messages;
-      const answer =
-        scenario === 'chatActivity'
-          ? 'The latest release notes confirm that the desktop smoke test passed.'
-          : scenario === 'longChat'
-            ? markdownExample
-            : 'This preview uses sample data. Theme changes only affect the preview.';
-      for (const chunk of answer.match(/[\s\S]{1,7}/g) ?? []) {
-        await new Promise((resolve) => setTimeout(resolve, 50));
-        if (inactive.has(id)) break;
-        reply.text += chunk;
-        publish([...activity, { ...reply }]);
+      async function runTurn(turnInput: ChatInput) {
+        const user: Message = {
+          id: `user-${++sequence}`,
+          role: 'user',
+          text: messagePreview(turnInput),
+        };
+        const reply: Message = { id: `assistant-${++sequence}`, role: 'assistant', text: '' };
+        const before = [...messages, user];
+        publish(before);
+
+        if (scenario === 'chatActivity') {
+          for (const stage of activityStages(user.id)) {
+            if (inactive.has(id)) break;
+            publish([...before, ...stage.messages]);
+            await new Promise((resolve) => setTimeout(resolve, stage.duration));
+          }
+        }
+
+        const activity = messages;
+        const answer =
+          scenario === 'chatActivity'
+            ? 'The latest release notes confirm that the desktop smoke test passed.'
+            : scenario === 'longChat'
+              ? markdownExample
+              : 'This preview uses sample data. Theme changes only affect the preview.';
+        for (const chunk of answer.match(/[\s\S]{1,7}/g) ?? []) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          if (inactive.has(id)) break;
+          reply.text += chunk;
+          publish([...activity, { ...reply }]);
+        }
+        if (inactive.has(id)) {
+          const finishedAt = Date.now();
+          messages = messages.map((message, index) =>
+            index >= before.length &&
+            message.startedAt !== undefined &&
+            message.finishedAt === undefined
+              ? { ...message, finishedAt }
+              : message,
+          );
+        }
       }
-      if (inactive.has(id)) {
-        const finishedAt = Date.now();
-        messages = messages.map((message, index) =>
-          index >= before.length &&
-          message.startedAt !== undefined &&
-          message.finishedAt === undefined
-            ? { ...message, finishedAt }
-            : message,
-        );
+
+      try {
+        await runTurn(input);
+        while (!inactive.has(id) && queueEntries.length > 0) {
+          const next = queueEntries.shift();
+          if (!next) break;
+          await runTurn(next.input);
+        }
+      } finally {
+        activeQueues.delete(id);
       }
+
       history.set(id, messages);
       const index = chats.findIndex((item) => item.id === id);
       const item = chats[index];
@@ -609,8 +640,33 @@ export function createDemoChat(scenario: Scenario): ChatApi {
       chats[index] = conversation;
       return { messages, conversation };
     },
+    queue: (id, input, itemId) => {
+      const entries = activeQueues.get(id);
+      if (!entries || inactive.has(id)) return Promise.resolve(null);
+      const entry = {
+        id: itemId ?? `queue-${++sequence}`,
+        text: queuedMessagePreview(input) || 'Queued message',
+        input,
+      };
+      entries.push(entry);
+      const queue = entries.map(({ id: entryId, text }) => ({ id: entryId, text }));
+      for (const listener of listeners) listener({ conversationId: id, queue });
+      return Promise.resolve({ id: entry.id, text: entry.text });
+    },
+    unqueue: (id, itemId) => {
+      const entries = activeQueues.get(id);
+      if (!entries) return Promise.resolve(false);
+      const index = entries.findIndex((entry) => entry.id === itemId);
+      if (index < 0) return Promise.resolve(false);
+      entries.splice(index, 1);
+      const queue = entries.map(({ id: entryId, text }) => ({ id: entryId, text }));
+      for (const listener of listeners) listener({ conversationId: id, queue });
+      return Promise.resolve(true);
+    },
     stop: (id) => {
       inactive.add(id);
+      const entries = activeQueues.get(id);
+      if (entries) entries.length = 0;
       return Promise.resolve();
     },
     onTurnUpdate: (listener) => {

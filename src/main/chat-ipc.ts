@@ -67,6 +67,7 @@ import { listCloudMemory, listCloudMemoryHistory, listMemory, listMemoryHistory 
 import { listConversationPins, setConversationPin } from './conversation-pins';
 import { createProjectStore } from './projects';
 import { changeSchedule, deleteSchedule, listSchedules, saveSchedule } from './schedules';
+import { TurnQueue } from './turn-queue';
 
 const chatGptProviderId = 'openai-codex-oauth';
 
@@ -164,7 +165,10 @@ export function registerChatIpc(
   runtime: LocalRuntime,
   isTrusted: (event: IpcMainInvokeEvent) => boolean,
 ) {
-  const active = new Map<string, { session?: LettaCodeSession; stopped: boolean }>();
+  const active = new Map<
+    string,
+    { session?: LettaCodeSession; queue: TurnQueue; stopped: boolean }
+  >();
   const openingDrafts = new Map<string, Promise<Conversation>>();
   const projectStore = createProjectStore(() => join(app.getPath('userData'), 'projects'));
 
@@ -236,6 +240,18 @@ export function registerChatIpc(
       const workspaceId = readId(rawWorkspaceId);
       await getCloudCredential(workspaceId);
       return action(sender, scopedId(workspaceId, readId(id)));
+    });
+  }
+
+  function handleActiveTurn<T>(
+    channel: string,
+    action: (turnId: string, ...args: unknown[]) => T | Promise<T>,
+  ) {
+    handle(channel, (_sender, rawId, ...args) => action(readId(rawId), ...args));
+    handle(cloudChannel(channel), async (_sender, rawWorkspaceId, rawId, ...args) => {
+      const workspaceId = readId(rawWorkspaceId);
+      await getCloudCredential(workspaceId);
+      return action(scopedId(workspaceId, readId(rawId)), ...args);
     });
   }
 
@@ -872,10 +888,25 @@ export function registerChatIpc(
       const input = readChatInput(rawInput);
       if (active.has(turnId)) throw new Error('This chat is already responding.');
 
-      const turn: { session?: LettaCodeSession; stopped: boolean } = { stopped: false };
-      active.set(turnId, turn);
       let messages: Message[] = [];
+      let messagesReady = false;
       const liveTimings = new Map<string, MessageTiming>();
+      const turnQueue = new TurnQueue(() => publish(false));
+      const turn: { session?: LettaCodeSession; queue: TurnQueue; stopped: boolean } = {
+        queue: turnQueue,
+        stopped: false,
+      };
+      active.set(turnId, turn);
+
+      function publish(includeMessages = messagesReady) {
+        if (sender.isDestroyed()) return;
+        const update: TurnUpdate = {
+          conversationId,
+          ...(includeMessages ? { messages } : {}),
+          queue: turnQueue.snapshot(),
+        };
+        sender.send(workspaceId ? cloudTurnChannel(workspaceId) : channels.turn, update);
+      }
 
       function finishActivity() {
         const now = Date.now();
@@ -939,52 +970,127 @@ export function registerChatIpc(
           : undefined;
         if (turn.stopped) return { messages };
         const otid = randomUUID();
+        turnQueue.setInitialOtid(otid);
         await session.send(content, { otid });
-        const beforeReply: Message[] = response
+        let committedMessages: Message[] = response
           ? markQuestionAnswered(previous, response)
           : [...previous, { id: otid, role: 'user', text: messagePreview(input) }];
-        messages = beforeReply;
-        if (response) publish();
-
-        function publish() {
-          if (sender.isDestroyed()) return;
-          const update: TurnUpdate = { conversationId, messages };
-          sender.send(workspaceId ? cloudTurnChannel(workspaceId) : channels.turn, update);
-        }
+        messages = committedMessages;
+        messagesReady = true;
+        if (response) publish(true);
+        if (!turn.stopped) await turnQueue.attachSession(session, { waitForTurnStart: true });
 
         if (turn.stopped) await session.abort();
         let failure: string | undefined;
-        let lastRows: readonly TranscriptRow[] | undefined;
-        for await (const event of session.stream()) {
-          if (event.type === 'error') failure = event.message;
-          if (event.type === 'result' && !event.success) {
-            failure =
-              event.errorDetail ?? event.error ?? failure ?? 'Letta could not complete this turn.';
-          }
-          const rows = accumulator.apply(event);
-          if (rows === lastRows) continue;
-          lastRows = rows;
+        let pendingFallbackUsers: Message[] = [];
+
+        function commitSegment(rows: readonly TranscriptRow[]) {
           const now = Date.now();
-          for (const [index, row] of rows.entries()) {
-            const timing = liveTimings.get(row.key) ?? { startedAt: now };
-            const next = rows[index + 1];
-            if (
-              (row.kind === 'tool_call' && row.result) ||
-              (row.kind === 'reasoning' && next && next.kind !== 'reasoning')
-            ) {
+          const segment = transcript(rows, (row) => {
+            const timing = liveTimings.get(row.key);
+            if (timing && (row.kind === 'reasoning' || row.kind === 'tool_call')) {
               timing.finishedAt ??= now;
             }
-            liveTimings.set(row.key, timing);
-          }
-          messages = [
-            ...beforeReply,
-            ...transcript(rows, (row) => liveTimings.get(row.key)).filter(
-              (message) => message.role !== 'user',
-            ),
-          ];
-          publish();
+            return timing;
+          }).filter((message) => message.role !== 'user');
+          if (segment.length) committedMessages = [...committedMessages, ...segment];
         }
 
+        for (;;) {
+          let sawResult = false;
+          let turnSucceeded = true;
+          let lastRows: readonly TranscriptRow[] | undefined;
+          for await (const event of session.stream()) {
+            if (event.type === 'queue_update') {
+              turnQueue.handleQueueUpdate(event.queue);
+              continue;
+            }
+            if (event.type === 'loop_status') {
+              if (event.status !== 'WAITING_ON_INPUT') {
+                await turnQueue.markInitialTurnStarted();
+              }
+              continue;
+            }
+            if (event.type === 'stream_event') {
+              const delta = turnQueue.handleUserMessageDelta(event.event);
+              if (delta.initial) {
+                await turnQueue.markInitialTurnStarted();
+                continue;
+              }
+              if (delta.message) {
+                pendingFallbackUsers = [];
+                commitSegment(accumulator.rows());
+                accumulator.reset();
+                lastRows = undefined;
+                committedMessages = [...committedMessages, delta.message];
+                messages = committedMessages;
+                publish(true);
+                continue;
+              }
+            }
+            if (
+              event.type === 'assistant' ||
+              event.type === 'reasoning' ||
+              event.type === 'tool_call' ||
+              event.type === 'tool_result'
+            ) {
+              await turnQueue.markInitialTurnStarted();
+            }
+            if (event.type === 'error') {
+              failure = event.message;
+              turnSucceeded = false;
+            }
+            if (event.type === 'result') {
+              sawResult = true;
+              if (!event.success) {
+                turnSucceeded = false;
+                failure =
+                  event.errorDetail ??
+                  event.error ??
+                  failure ??
+                  'Letta could not complete this turn.';
+              }
+            }
+            const rows = accumulator.apply(event);
+            if (rows === lastRows) continue;
+            lastRows = rows;
+            if (pendingFallbackUsers.length > 0 && rows.length > 0) {
+              committedMessages = [...committedMessages, ...pendingFallbackUsers];
+              pendingFallbackUsers = [];
+            }
+            const now = Date.now();
+            for (const [index, row] of rows.entries()) {
+              const timing = liveTimings.get(row.key) ?? { startedAt: now };
+              const next = rows[index + 1];
+              if (
+                (row.kind === 'tool_call' && row.result) ||
+                (row.kind === 'reasoning' && next && next.kind !== 'reasoning')
+              ) {
+                timing.finishedAt ??= now;
+              }
+              liveTimings.set(row.key, timing);
+            }
+            messages = [
+              ...committedMessages,
+              ...transcript(rows, (row) => liveTimings.get(row.key)).filter(
+                (message) => message.role !== 'user',
+              ),
+            ];
+            publish(true);
+          }
+
+          if (turn.stopped || !sawResult || !turnSucceeded) break;
+          await turnQueue.markInitialTurnStarted();
+          const nextTurn = turnQueue.prepareNextTurn();
+          if (!nextTurn.continue) break;
+          commitSegment(accumulator.rows());
+          accumulator.reset();
+          pendingFallbackUsers = nextTurn.fallbackUserMessages;
+          messages = committedMessages;
+          publish(true);
+        }
+
+        turnQueue.close();
         finishActivity();
         const { messages: saved, lastMessageAt } = await history(
           client,
@@ -1032,16 +1138,32 @@ export function registerChatIpc(
           error: error instanceof Error ? error.message : 'The turn was interrupted.',
         };
       } finally {
+        turnQueue.close();
         turn.session?.close();
         active.delete(turnId);
       }
     },
   );
 
-  handleWorkspace(channels.stop, async (_sender, _client, workspaceId, rawId) => {
-    const turn = active.get(scopedId(workspaceId, readId(rawId)));
+  handleActiveTurn(channels.queue, async (turnId, rawInput, rawItemId) => {
+    const input = readChatInput(rawInput);
+    const itemId = rawItemId === undefined ? undefined : readId(rawItemId);
+    const turn = active.get(turnId);
+    if (!turn || turn.stopped) return null;
+    return turn.queue.enqueue(input, itemId);
+  });
+
+  handleActiveTurn(channels.unqueue, async (turnId, rawItemId) => {
+    const itemId = readId(rawItemId);
+    const turn = active.get(turnId);
+    if (!turn) return false;
+    return turn.queue.unqueue(itemId);
+  });
+
+  handleActiveTurn(channels.stop, async (turnId) => {
+    const turn = active.get(turnId);
     if (!turn) return;
     turn.stopped = true;
-    await turn.session?.abort();
+    await Promise.allSettled([turn.queue.clearOnStop(), turn.session?.abort()]);
   });
 }

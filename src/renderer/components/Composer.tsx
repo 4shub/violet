@@ -182,6 +182,7 @@ export function Composer({
   busy,
   disabled,
   onSend,
+  onQueue,
   onStop,
 }: {
   agentName: string;
@@ -197,6 +198,7 @@ export function Composer({
   busy: boolean;
   disabled: boolean;
   onSend: (input: ChatInput) => boolean;
+  onQueue?: (input: ChatInput) => boolean;
   onStop: () => void;
 }) {
   const [draft, setDraft] = useState('');
@@ -214,12 +216,14 @@ export function Composer({
     chosenDirectory ??
     (initialDirectory.result.status === 'ready' ? initialDirectory.result.data : undefined);
   const picker = useRef<HTMLInputElement>(null);
-  const canSend =
-    !busy &&
+  const hasContent = Boolean(draft.trim() || attachments.length);
+  const canSubmit =
     !disabled &&
     !reading &&
     (!deviceDirectories || computer === 'cloud' || Boolean(directory)) &&
-    Boolean(draft.trim() || attachments.length);
+    hasContent;
+  const canSend = !busy && canSubmit;
+  const canQueue = busy && Boolean(onQueue) && canSubmit;
 
   async function addFiles(selected: File[]) {
     if (!selected.length || disabled || readingFiles.current) return;
@@ -266,15 +270,16 @@ export function Composer({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canSend) return;
-    const sent = onSend({
+    if (!canSend && !canQueue) return;
+    const input: ChatInput = {
       text: draft.trim(),
       attachments: attachments.map(({ name, bytes }) => ({ name, bytes })),
       model: model && model !== currentModel ? model : undefined,
       computer: cloud ? { kind: computer } : undefined,
       cwd: computer === 'device' ? directory : undefined,
-    });
-    if (sent) {
+    };
+    const accepted = busy ? Boolean(onQueue?.(input)) : onSend(input);
+    if (accepted) {
       setDraft('');
       setAttachments([]);
       setComposerError('');
@@ -402,15 +407,27 @@ export function Composer({
           />
         </div>
         {busy ? (
-          <button
-            className="send-button"
-            type="button"
-            aria-label="Stop response"
-            title="Stop response"
-            onClick={onStop}
-          >
-            <span aria-hidden="true" className="stop-symbol" />
-          </button>
+          <div className="composer-actions">
+            <button
+              className={canQueue ? 'stop-button' : 'send-button'}
+              type="button"
+              aria-label="Stop response"
+              title="Stop response"
+              onClick={onStop}
+            >
+              <span aria-hidden="true" className="stop-symbol" />
+            </button>
+            {canQueue && (
+              <button
+                className="send-button"
+                type="submit"
+                aria-label="Queue message"
+                title="Queue message"
+              >
+                <span aria-hidden="true">↑</span>
+              </button>
+            )}
+          </div>
         ) : (
           <button
             className="send-button"
