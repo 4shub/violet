@@ -15,6 +15,7 @@ import {
   type ChatComputer,
   type ChatInput,
 } from '../../shared/chat';
+import { readChatDraft, writeChatDraft } from '../chat-drafts';
 import { describeError, useResource } from '../use-resource';
 import { ComputerPicker, WorkingDirectoryPicker } from './ComputerPicker';
 import { SubscriptionMeter } from './SubscriptionMeter';
@@ -174,6 +175,7 @@ export function Composer({
   getSubscriptionUsage,
   listModels,
   conversationId,
+  draftKey,
   acceptFileDrop,
   cloud,
   computer,
@@ -191,6 +193,7 @@ export function Composer({
   getSubscriptionUsage: ChatApi['getSubscriptionUsage'];
   listModels?: ChatApi['listModels'];
   conversationId: string;
+  draftKey: string;
   acceptFileDrop: boolean;
   cloud: boolean;
   computer: ChatComputer['kind'];
@@ -203,7 +206,15 @@ export function Composer({
   onQueue?: (input: ChatInput) => boolean;
   onStop: () => void;
 }) {
-  const [draft, setDraft] = useState('');
+  const [draftState, setDraft] = useState(() => ({
+    key: draftKey,
+    text: readChatDraft(draftKey) ?? '',
+  }));
+  const draft = draftState.text;
+  // The pane stays mounted when a pending chat resolves to a real conversation.
+  if (draftState.key !== draftKey) {
+    setDraft({ key: draftKey, text: draft || (readChatDraft(draftKey) ?? '') });
+  }
   const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
   const [composerError, setComposerError] = useState('');
   const [reading, setReading] = useState(false);
@@ -227,6 +238,11 @@ export function Composer({
     hasContent;
   const canSend = !busy && canSubmit;
   const canQueue = busy && Boolean(onQueue) && canSubmit;
+
+  function updateDraft(text: string) {
+    setDraft({ key: draftKey, text });
+    writeChatDraft(draftKey, text);
+  }
 
   async function addFiles(selected: File[]) {
     if (!selected.length || disabled || readingFiles.current) return;
@@ -283,7 +299,7 @@ export function Composer({
     };
     const accepted = busy ? Boolean(onQueue?.(input)) : onSend(input);
     if (accepted) {
-      setDraft('');
+      updateDraft('');
       setAttachments([]);
       setComposerError('');
     }
@@ -325,7 +341,7 @@ export function Composer({
         aria-label={`Message ${agentName}`}
         placeholder={`Message ${agentName}…`}
         value={draft}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => updateDraft(event.target.value)}
         maxLength={32_000}
         rows={1}
         autoFocus={preparing}

@@ -7,6 +7,7 @@ import type {
   Conversation,
   Message,
 } from '../../shared/chat';
+import { chatDraftKey } from '../chat-drafts';
 import { useResource } from '../use-resource';
 import type { Turn } from '../use-turns';
 import { Composer } from './Composer';
@@ -39,6 +40,7 @@ export function ChatPaneSkeleton({ label }: { label: string }) {
 export function ChatPane({
   agent,
   conversation,
+  preferenceScope,
   preparing = false,
   preparationError,
   onRetryPreparation,
@@ -56,6 +58,7 @@ export function ChatPane({
 }: {
   agent: Agent;
   conversation: Conversation;
+  preferenceScope: string;
   preparing?: boolean;
   preparationError?: string;
   onRetryPreparation?: () => void;
@@ -155,6 +158,7 @@ export function ChatPane({
           getSubscriptionUsage={getSubscriptionUsage}
           listModels={listModels}
           conversationId={conversation.id}
+          draftKey={chatDraftKey(preferenceScope, conversation.id)}
           acceptFileDrop={acceptFileDrop}
           cloud={cloud}
           computer={computer}

@@ -18,6 +18,7 @@ import {
   type SidebarDisplay,
 } from '../shared/projects';
 import { chat, createCloudChat } from './chat-api';
+import { moveChatDraft } from './chat-drafts';
 import { AgentListSkeleton } from './components/AgentListSkeleton';
 import { AgentAvatarLoader, Avatar } from './components/Avatar';
 import { ChatPane, ChatPaneSkeleton } from './components/ChatPane';
@@ -524,6 +525,7 @@ function Workspace({
           : [],
       );
       const item = await api.createConversation(agentId, projectId, sendingDraftIds);
+      moveChatDraft(preferenceScope, pendingId, item.id);
       setCreated((current) => ({
         ...current,
         [agentId]: [item, ...(current[agentId] ?? []).filter(({ id }) => id !== item.id)],
@@ -898,6 +900,7 @@ function Workspace({
             key={`chat:${paneKey ?? conversation.id}`}
             agent={agent}
             conversation={conversation}
+            preferenceScope={preferenceScope}
             preparing={Boolean(opening)}
             preparationError={opening?.error}
             onRetryPreparation={
