@@ -31,7 +31,7 @@ interface DeferredSend {
 export function useTurns(api: ChatApi) {
   const [turns, setTurns] = useState<Record<string, Turn>>({});
   const [updatedChats, setUpdatedChats] = useState<Record<string, Conversation>>({});
-  const running = useRef(new Set<string>());
+  const running = useRef(new Map<string, { stopped: boolean }>());
   const latestMessages = useRef(new Map<string, Message[]>());
   const deferredSends = useRef(new Map<string, DeferredSend[]>());
 
@@ -81,7 +81,8 @@ export function useTurns(api: ChatApi) {
   ) {
     const { id } = conversation;
     if (running.current.has(id)) return false;
-    running.current.add(id);
+    const run = { stopped: false };
+    running.current.set(id, run);
     const base: Message[] = input.questionAnswer
       ? messages
       : [
@@ -112,7 +113,8 @@ export function useTurns(api: ChatApi) {
       (result) => {
         running.current.delete(id);
         const { messages: saved, error, conversation: nextConversation } = result;
-        latestMessages.current.set(id, saved);
+        const settledMessages = saved ?? messages;
+        latestMessages.current.set(id, settledMessages);
         if (nextConversation) {
           setUpdatedChats((current) => ({
             ...current,
@@ -121,11 +123,11 @@ export function useTurns(api: ChatApi) {
               : nextConversation,
           }));
         }
-        if (!error && flushDeferred(id, saved, nextConversation)) return;
+        if (!run.stopped && !error && flushDeferred(id, settledMessages, nextConversation)) return;
         deferredSends.current.delete(id);
         setTurns((current) => ({
           ...current,
-          [id]: { agentId, busy: false, messages: saved, queue: [], error },
+          [id]: { agentId, busy: false, messages: settledMessages, queue: [], error },
         }));
       },
       (error: unknown) => {
@@ -147,7 +149,9 @@ export function useTurns(api: ChatApi) {
     messages: Message[],
   ) {
     const { id } = conversation;
-    if (!running.current.has(id)) return send(agentId, conversation, input, messages);
+    const run = running.current.get(id);
+    if (!run) return send(agentId, conversation, input, messages);
+    if (run.stopped) return false;
 
     const itemId = crypto.randomUUID();
     const preview = queuedMessagePreview(input) || 'Queued message';
@@ -166,6 +170,7 @@ export function useTurns(api: ChatApi) {
 
     void api.queue(id, input, itemId).then(
       (queued) => {
+        if (run.stopped) return;
         if (queued) {
           setTurns((current) => {
             const turn = current[id];
@@ -202,6 +207,7 @@ export function useTurns(api: ChatApi) {
         deferredSends.current.set(id, pending);
       },
       (error: unknown) => {
+        if (run.stopped) return;
         setTurns((current) => {
           const turn = current[id];
           if (!turn) return current;
@@ -243,12 +249,17 @@ export function useTurns(api: ChatApi) {
   }
 
   function stop(id: string) {
+    const run = running.current.get(id);
+    if (!run || run.stopped) return;
+    run.stopped = true;
     deferredSends.current.delete(id);
     setTurns((current) => {
       const turn = current[id];
       return turn ? { ...current, [id]: { ...turn, queue: [] } } : current;
     });
     void api.stop(id).catch((error: unknown) => {
+      if (running.current.get(id) !== run) return;
+      run.stopped = false;
       setTurns((current) => {
         const turn = current[id];
         return turn ? { ...current, [id]: { ...turn, error: describeError(error) } } : current;

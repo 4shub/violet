@@ -299,7 +299,7 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
       dialog.showSaveDialog = () => Promise.resolve({ canceled: false, filePath });
     }, debugPath);
     const command = `printf '%s\\n' 'hello  world'\nprintf '%s\\n' '${'hello  world '.repeat(20)}'`;
-    const { home, directory } = await desktop.evaluate(
+    const cloudFixture = await desktop.evaluateHandle(
       ({ app, dialog, ipcMain, nativeImage, safeStorage }, command) => {
         const agentId = 'agent-a3427b23-82d0-4e58-a231-a42381911210';
         const conversationId = 'conv-e3427b23-82d0-4e58-a231-a42381911212';
@@ -616,6 +616,9 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
         const { parseAskUserQuestionNotif } = load(
           '@letta-ai/letta-code/ask-user-question',
         ) as typeof import('@letta-ai/letta-code/ask-user-question');
+        let readyGate: Promise<void> | undefined;
+        let releaseReady = () => {};
+        let waitingForReady = false;
         LettaAgentClient.prototype.resumeSession = function (id, options) {
           if (id !== conversationId && id !== agentId)
             throw new Error('Unexpected conversation for Cloud fixture.');
@@ -645,6 +648,12 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
             wakeStream = undefined;
           };
           return {
+            ready() {
+              const gate = readyGate;
+              readyGate = undefined;
+              if (gate) waitingForReady = true;
+              return (gate ?? Promise.resolve()).then(() => ({ agentId, conversationId: id }));
+            },
             async send(message: string, sendOptions?: { otid?: string }) {
               const approval = await options?.canUseTool?.('search_notes', { query: 'meeting' });
               if (options?.permissionMode !== 'unrestricted' || approval?.behavior !== 'allow') {
@@ -893,14 +902,31 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
               };
               await promise;
             },
-            abort: finish,
+            abort() {
+              finish();
+              return Promise.resolve();
+            },
             close: finish,
           } as unknown as LettaCodeSession;
         };
-        return { home, directory };
+        return {
+          home,
+          directory,
+          blockNextReady() {
+            readyGate = new Promise<void>((resolve) => {
+              releaseReady = resolve;
+            });
+          },
+          isWaitingForReady: () => waitingForReady,
+          releaseReady: () => releaseReady(),
+        };
       },
       command,
     );
+    const { home, directory } = await cloudFixture.evaluate(({ home, directory }) => ({
+      home,
+      directory,
+    }));
 
     const window = await desktop.firstWindow();
     const toolbar = window.getByRole('banner', { name: 'Window toolbar' });
@@ -1015,6 +1041,25 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
       .getByRole('group', { name: 'Execution environments' })
       .getByRole('button', { name: 'Cloud', exact: true })
       .click();
+    await test.step('Stop a Cloud request before the session is ready', async () => {
+      await cloudFixture.evaluate((fixture) => fixture.blockNextReady());
+      try {
+        await composer.fill('Cancel this before it sends');
+        await sendMessage.click();
+        await expect
+          .poll(() => cloudFixture.evaluate((fixture) => fixture.isWaitingForReady()))
+          .toBe(true);
+        await window.getByRole('button', { name: 'Stop response' }).click();
+        await expect(sendMessage).toBeVisible();
+        await expect(window.getByText('Cancel this before it sends', { exact: true })).toHaveCount(
+          0,
+        );
+        await expect(window.getByText('This message belongs to Main Chat.')).toBeVisible();
+      } finally {
+        await cloudFixture.evaluate((fixture) => fixture.releaseReady());
+      }
+    });
+    await composer.fill('Send to Main Chat');
     await sendMessage.click();
     await expect(window.getByText('Reply from Cloud Main Chat.')).toBeVisible();
     await pinnedHistory.click();

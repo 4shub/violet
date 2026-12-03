@@ -118,7 +118,7 @@ export function registerChatIpc(
 ) {
   const active = new Map<
     string,
-    { session?: LettaCodeSession; queue: TurnQueue; stopped: boolean }
+    { queue: TurnQueue; signal: AbortSignal; stop: () => Promise<void> }
   >();
   const openingDrafts = new Map<string, Promise<Conversation>>();
   const projectStore = createProjectStore(() => join(app.getPath('userData'), 'projects'));
@@ -920,30 +920,70 @@ export function registerChatIpc(
     return changeCloudSchedule(apiKey, readId(agentId), readId(id), action, scheduledFor);
   });
 
-  handleWorkspace(
+  function handlePendingWorkspaceTurn(
+    channel: string,
+    sendTurn: (
+      sender: WebContents,
+      workspaceId: string | undefined,
+      id: unknown,
+      input: unknown,
+    ) => Promise<TurnResult>,
+  ) {
+    handle(channel, (sender, id, input) => sendTurn(sender, undefined, id, input));
+    handle(cloudChannel(channel), (sender, workspaceId, id, input) =>
+      sendTurn(sender, readId(workspaceId), id, input),
+    );
+  }
+
+  handlePendingWorkspaceTurn(
     channels.send,
-    async (sender, client, workspaceId, rawId, rawInput): Promise<TurnResult> => {
+    async (sender, workspaceId, rawId, rawInput): Promise<TurnResult> => {
       const conversationId = readId(rawId);
       const isMainChat = conversationId.startsWith('agent-');
       const turnId = scopedId(workspaceId, conversationId);
       const input = readChatInput(rawInput);
       if (active.has(turnId)) throw new Error('This chat is already responding.');
 
-      let messages: Message[] = [];
+      let messages: Message[] | null = null;
       let messagesReady = false;
       const liveTimings = new Map<string, MessageTiming>();
       const turnQueue = new TurnQueue(() => publish(false));
-      const turn: { session?: LettaCodeSession; queue: TurnQueue; stopped: boolean } = {
+      const cancellation = new AbortController();
+      const { signal } = cancellation;
+      const stopped = new Promise<never>((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('Turn stopped.')), { once: true });
+      });
+      let cloudClient: LettaAgentClient | undefined;
+      let session: LettaCodeSession | undefined;
+      let submitted = false;
+      let abortRequest: Promise<void> | undefined;
+      const turn = {
         queue: turnQueue,
-        stopped: false,
+        signal,
+        async stop() {
+          if (signal.aborted) return;
+          cancellation.abort();
+          await Promise.allSettled([turnQueue.clearOnStop(), abortSubmittedTurn()]);
+        },
       };
       active.set(turnId, turn);
+
+      async function prepare<T>(work: Promise<T>): Promise<T> {
+        const value = await Promise.race([work, stopped]);
+        signal.throwIfAborted();
+        return value;
+      }
+
+      function abortSubmittedTurn() {
+        if (submitted && session) abortRequest ??= session.abort().catch(() => undefined);
+        return abortRequest;
+      }
 
       function publish(includeMessages = messagesReady) {
         if (sender.isDestroyed()) return;
         const update: TurnUpdate = {
           conversationId,
-          ...(includeMessages ? { messages } : {}),
+          ...(includeMessages && messages ? { messages } : {}),
           queue: turnQueue.snapshot(),
         };
         sender.send(workspaceId ? cloudTurnChannel(workspaceId) : channels.turn, update);
@@ -951,21 +991,37 @@ export function registerChatIpc(
 
       function finishActivity() {
         const now = Date.now();
-        messages = messages.map((message) => {
-          const timing = liveTimings.get(message.id);
-          if (!timing || (message.role !== 'reasoning' && message.role !== 'tool')) return message;
-          timing.finishedAt ??= now;
-          return { ...message, ...timing };
-        });
+        messages =
+          messages?.map((message) => {
+            const timing = liveTimings.get(message.id);
+            if (!timing || (message.role !== 'reasoning' && message.role !== 'tool'))
+              return message;
+            timing.finishedAt ??= now;
+            return { ...message, ...timing };
+          }) ?? null;
       }
 
       try {
-        const [{ createTranscriptAccumulator }, { messages: previous }] = await Promise.all([
-          import('@letta-ai/letta-agent-sdk'),
-          history(client, conversationId, undefined, workspaceId),
-        ]);
+        // Register the turn before awaiting workspace setup so an immediate Stop can find it.
+        const apiKey = workspaceId ? await prepare(getCloudCredential(workspaceId)) : undefined;
+        const client =
+          apiKey !== undefined
+            ? await prepare(
+                createCloudClient(apiKey).then(async (client) => {
+                  // Creation can finish after cancellation has already released the turn.
+                  if (signal.aborted) await client.close();
+                  else cloudClient = client;
+                  return client;
+                }),
+              )
+            : await prepare(runtime.client());
+        const [{ createTranscriptAccumulator }, { messages: previous }] = await prepare(
+          Promise.all([
+            import('@letta-ai/letta-agent-sdk'),
+            history(client, conversationId, undefined, workspaceId),
+          ]),
+        );
         messages = previous;
-        if (turn.stopped) return { messages };
 
         let response: AskUserQuestionResponse | undefined;
         if (input.questionAnswer) {
@@ -988,31 +1044,36 @@ export function registerChatIpc(
         const thisDevice = workspaceId && (!input.computer || input.computer.kind === 'device');
         const cwd =
           !workspaceId || thisDevice
-            ? (input.cwd ?? (await getConversationDirectory(turnId)))
+            ? (input.cwd ?? (await prepare(getConversationDirectory(turnId))))
             : undefined;
-        if (cwd && (!isAbsolute(cwd) || !(await stat(cwd).catch(() => null))?.isDirectory())) {
+        if (
+          cwd &&
+          (!isAbsolute(cwd) || !(await prepare(stat(cwd).catch(() => null)))?.isDirectory())
+        ) {
           throw new Error('The working directory is unavailable. Choose another folder.');
         }
-        const sessionClient = thisDevice
-          ? await runtime.cloudTurnClient(workspaceId, await getCloudCredential(workspaceId))
-          : workspaceId
-            ? client
-            : await runtime.turnClient();
-        if (turn.stopped) return { messages };
-        const session = sessionClient.resumeSession(conversationId, {
+        const sessionClient =
+          thisDevice && apiKey !== undefined
+            ? await prepare(runtime.cloudTurnClient(workspaceId, apiKey))
+            : workspaceId
+              ? client
+              : await prepare(runtime.turnClient());
+        session = sessionClient.resumeSession(conversationId, {
           permissionMode: 'unrestricted',
           canUseTool: () => ({ behavior: 'allow' }),
           ...(cwd ? { cwd } : {}),
         });
-        turn.session = session;
         const accumulator = createTranscriptAccumulator();
+        // The SDK initializes lazily inside send(); abort() is a no-op until it is ready.
+        await prepare(session.ready());
         const updatedModel = input.model
-          ? await session.updateModel({ modelHandle: input.model })
+          ? await prepare(session.updateModel({ modelHandle: input.model }))
           : undefined;
-        if (turn.stopped) return { messages };
+        signal.throwIfAborted();
         const otid = randomUUID();
         turnQueue.setInitialMessage(otid, content);
         await session.send(content, { otid });
+        submitted = true;
         let committedMessages: Message[] = response
           ? markQuestionAnswered(previous, response)
           : [
@@ -1022,9 +1083,9 @@ export function registerChatIpc(
         messages = committedMessages;
         messagesReady = true;
         if (response) publish(true);
-        if (!turn.stopped) await turnQueue.attachSession(session, { waitForTurnStart: true });
+        if (!signal.aborted) await turnQueue.attachSession(session, { waitForTurnStart: true });
 
-        if (turn.stopped) await session.abort();
+        if (signal.aborted) await abortSubmittedTurn();
         let failure: string | undefined;
         let pendingFallbackUsers: Message[] = [];
 
@@ -1145,7 +1206,7 @@ export function registerChatIpc(
             publish(true);
           }
 
-          if (turn.stopped || !sawResult || !turnSucceeded) break;
+          if (signal.aborted || !sawResult || !turnSucceeded) break;
           await turnQueue.markInitialTurnStarted();
           const nextTurn = turnQueue.prepareNextTurn();
           if (!nextTurn.continue) break;
@@ -1194,19 +1255,23 @@ export function registerChatIpc(
             console.error('Could not refresh conversation details', error);
           }
         }
-        return { messages, conversation, error: turn.stopped ? undefined : failure };
+        return { messages, conversation, error: signal.aborted ? undefined : failure };
       } catch (error) {
         finishActivity();
-        if (turn.stopped) return { messages };
-        if (!messages.length) throw error;
+        if (signal.aborted) return { messages };
+        if (!messages?.length) throw error;
         return {
           messages,
           error: error instanceof Error ? error.message : 'The turn was interrupted.',
         };
       } finally {
         turnQueue.close();
-        turn.session?.close();
-        active.delete(turnId);
+        try {
+          session?.close();
+          await cloudClient?.close();
+        } finally {
+          active.delete(turnId);
+        }
       }
     },
   );
@@ -1215,7 +1280,7 @@ export function registerChatIpc(
     const input = readChatInput(rawInput);
     const itemId = rawItemId === undefined ? undefined : readId(rawItemId);
     const turn = active.get(turnId);
-    if (!turn || turn.stopped) return null;
+    if (!turn || turn.signal.aborted) return null;
     return turn.queue.enqueue(input, itemId);
   });
 
@@ -1226,10 +1291,5 @@ export function registerChatIpc(
     return turn.queue.unqueue(itemId);
   });
 
-  handleActiveTurn(channels.stop, async (turnId) => {
-    const turn = active.get(turnId);
-    if (!turn) return;
-    turn.stopped = true;
-    await Promise.allSettled([turn.queue.clearOnStop(), turn.session?.abort()]);
-  });
+  handleActiveTurn(channels.stop, (turnId) => active.get(turnId)?.stop());
 }
