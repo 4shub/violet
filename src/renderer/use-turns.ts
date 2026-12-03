@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   firstMessageTitle,
+  inputImages,
   messagePreview,
   queuedMessagePreview,
   type ChatApi,
@@ -83,7 +84,15 @@ export function useTurns(api: ChatApi) {
     running.current.add(id);
     const base: Message[] = input.questionAnswer
       ? messages
-      : [...messages, { id: crypto.randomUUID(), role: 'user', text: messagePreview(input) }];
+      : [
+          ...messages,
+          {
+            id: crypto.randomUUID(),
+            role: 'user',
+            text: messagePreview(input),
+            images: inputImages(input),
+          },
+        ];
     latestMessages.current.set(id, base);
     const pendingConversation =
       conversation.draft && !input.questionAnswer

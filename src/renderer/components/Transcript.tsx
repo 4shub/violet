@@ -7,6 +7,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode
 import type { Agent, Message, QuestionAnswer } from '../../shared/chat';
 import { Avatar } from './Avatar';
 import { MessageMarkdown } from './MessageMarkdown';
+import { MessageImages } from './MessageImages';
 import { PaneMessage } from './PaneMessage';
 import { QuestionCard } from './QuestionCard';
 
@@ -139,6 +140,7 @@ function ChatMessage({
   return (
     <>
       {cards}
+      {role === 'user' && message.images && <MessageImages images={message.images} />}
       {(!cards.length || text.trim()) && (
         <article className={`message message-${role}`}>
           {role === 'assistant' && <Avatar agent={agent} small />}

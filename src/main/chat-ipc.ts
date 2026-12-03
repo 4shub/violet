@@ -28,6 +28,8 @@ import {
   cloudChannel,
   cloudTurnChannel,
   firstMessageTitle,
+  inputImages,
+  contentImages,
   mainChat,
   messagePreview,
   modelProviderId,
@@ -35,6 +37,7 @@ import {
   type ConnectedProvider,
   type Conversation,
   type Message,
+  type MessageImage,
   type MessageTiming,
   type ModelCatalog,
   type ProviderOption,
@@ -99,6 +102,7 @@ function isUntitledConversation(conversation: LettaConversation) {
 function transcript(
   rows: readonly TranscriptRow[],
   timing: (row: TranscriptRow) => MessageTiming | undefined,
+  imagesById?: ReadonlyMap<string, MessageImage[] | undefined>,
 ): Message[] {
   const responses = new Map<string, AskUserQuestionResponse>();
   const messages = rows.flatMap((row): Message[] => {
@@ -137,7 +141,10 @@ function transcript(
               },
             )
         : row.text;
-    return text.trim() ? [{ id: row.key, ...timing(row), role: row.kind, text }] : [];
+    const images = row.kind === 'user' && row.uuid ? imagesById?.get(row.uuid) : undefined;
+    return text.trim() || images?.length
+      ? [{ id: row.key, ...timing(row), role: row.kind, text, ...(images ? { images } : {}) }]
+      : [];
   });
   return messages.map((message) =>
     message.role === 'question'
@@ -384,6 +391,13 @@ export function registerChatIpc(
       ? await mainChatPage(conversationId, 100, workspaceId)
       : await client.conversations.listMessages(conversationId, { limit: 100, order: 'desc' });
     const dates = new Map(page.messages.map(({ id, date }) => [id, Date.parse(date)]));
+    const imagesById = new Map(
+      page.messages.flatMap((message) =>
+        message.message_type === 'user_message'
+          ? [[message.id, contentImages(message.content)] as const]
+          : [],
+      ),
+    );
     function timestamp(id?: string) {
       const time = id ? dates.get(id) : undefined;
       return Number.isFinite(time) ? time : undefined;
@@ -399,6 +413,7 @@ export function registerChatIpc(
             (row.kind === 'tool_call' ? timestamp(row.result?.uuid) : undefined),
         };
       },
+      imagesById,
     );
     return { messages, lastMessageAt: page.messages[0]?.date ?? null };
   }
@@ -769,7 +784,8 @@ export function registerChatIpc(
     client: LettaAgentClient,
     agentId: string,
     workspaceId: string | undefined,
-    projectId?: string,
+    projectId: string | undefined,
+    sendingDraftIds: ReadonlySet<string>,
     model?: string,
   ): Promise<Conversation> {
     const scopeKey = scopedId(workspaceId, agentId);
@@ -790,6 +806,9 @@ export function registerChatIpc(
         after,
       });
       for (const conversation of conversations) {
+        const sending = () =>
+          sendingDraftIds.has(conversation.id) ||
+          active.has(scopedId(workspaceId, conversation.id));
         const matchesScope = projectConversationIds
           ? projectConversationIds.has(conversation.id)
           : !assignedIds.has(conversation.id);
@@ -797,7 +816,9 @@ export function registerChatIpc(
           matchesScope &&
           !conversation.archived &&
           isUntitledConversation(conversation) &&
-          !(await history(client, conversation.id)).messages.length
+          !sending() &&
+          !(await history(client, conversation.id)).messages.length &&
+          !sending()
         ) {
           draft = { ...conversationSummary(conversation), draft: true };
           break;
@@ -821,17 +842,31 @@ export function registerChatIpc(
 
   handleWorkspace(
     channels.newConversation,
-    (_sender, client, workspaceId, rawAgentId, rawProjectId, rawModel) => {
+    (_sender, client, workspaceId, rawAgentId, rawProjectId, rawSendingDraftIds, rawModel) => {
       const agentId = readId(rawAgentId);
       const projectId = rawProjectId === undefined ? undefined : readId(rawProjectId);
       const model = rawModel === undefined ? undefined : readId(rawModel);
-      const key = `${scopedId(workspaceId, agentId)}:${projectId ?? ''}`;
+      if (rawSendingDraftIds !== undefined && !Array.isArray(rawSendingDraftIds))
+        throw new Error('Invalid draft IDs.');
+      const sendingDraftIds = new Set(rawSendingDraftIds?.map((id: unknown) => readId(id)));
+      const key = JSON.stringify([
+        workspaceId,
+        agentId,
+        projectId,
+        [...sendingDraftIds].sort(),
+        model,
+      ]);
       const pending = openingDrafts.get(key);
       if (pending) return pending;
 
-      const draft = openDraft(client, agentId, workspaceId, projectId, model).finally(() =>
-        openingDrafts.delete(key),
-      );
+      const draft = openDraft(
+        client,
+        agentId,
+        workspaceId,
+        projectId,
+        sendingDraftIds,
+        model,
+      ).finally(() => openingDrafts.delete(key));
       openingDrafts.set(key, draft);
       return draft;
     },
@@ -981,7 +1016,10 @@ export function registerChatIpc(
         await session.send(content, { otid });
         let committedMessages: Message[] = response
           ? markQuestionAnswered(previous, response)
-          : [...previous, { id: otid, role: 'user', text: messagePreview(input) }];
+          : [
+              ...previous,
+              { id: otid, role: 'user', text: messagePreview(input), images: inputImages(input) },
+            ];
         messages = committedMessages;
         messagesReady = true;
         if (response) publish(true);

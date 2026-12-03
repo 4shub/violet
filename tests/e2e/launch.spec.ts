@@ -940,18 +940,31 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
     expect((await historyHeading.boundingBox())!.y).toBeCloseTo(headingBox!.y);
     const pinnedHistory = pinnedChats.getByRole('button', { name: 'Cloud history', exact: true });
     const main = window.getByRole('button', { name: 'Main Chat', exact: true });
+    const composer = window.getByRole('textbox', { name: 'Message Cloud Juniper' });
+    const sendMessage = window.getByRole('button', { name: 'Send message' });
     await expect(main.locator('time')).toHaveAttribute('datetime', '2026-01-01T00:00:00Z');
     await main.click();
     await expect(window.getByText('This message belongs to Main Chat.')).toBeVisible();
+    await composer.fill('Send to Main Chat');
+    await pinnedHistory.click();
+    await expect(composer).toHaveValue('');
+    await composer.fill('History draft\nSecond line');
+    await main.click();
+    await expect(composer).toHaveValue('Send to Main Chat');
     await window.getByRole('button', { name: 'Execution environment: This device' }).click();
     await window
       .getByRole('group', { name: 'Execution environments' })
       .getByRole('button', { name: 'Cloud', exact: true })
       .click();
-    await window.getByRole('textbox', { name: 'Message Cloud Juniper' }).fill('Send to Main Chat');
-    await window.getByRole('button', { name: 'Send message' }).click();
+    await sendMessage.click();
     await expect(window.getByText('Reply from Cloud Main Chat.')).toBeVisible();
     await pinnedHistory.click();
+    await expect(composer).toHaveValue('History draft\nSecond line');
+    await main.click();
+    await expect(composer).toHaveValue('');
+    await pinnedHistory.click();
+    await expect(composer).toHaveValue('History draft\nSecond line');
+    await composer.clear();
     await expect(window.getByText('This message belongs to Main Chat.')).toHaveCount(0);
     await pinnedHistory.hover();
     await window.getByRole('button', { name: 'Unpin Cloud history', exact: true }).click();
@@ -994,8 +1007,6 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
       'violet-cloud-fixture-key',
     );
 
-    const composer = window.getByRole('textbox', { name: 'Message Cloud Juniper' });
-    const sendMessage = window.getByRole('button', { name: 'Send message' });
     const executionEnvironments = window.getByRole('group', { name: 'Execution environments' });
     const thisDevice = window.getByRole('button', { name: 'Execution environment: This device' });
     await expect(thisDevice).toBeVisible();
@@ -1549,9 +1560,9 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       const rail = window.getByRole('navigation', { name: 'Agents' });
       const atlas = rail.getByRole('button', { name: 'Atlas' });
       const lyra = rail.getByRole('button', { name: 'Lyra' });
-      await test.step('Set up the agents and their chat history', async () => {
+      const draftGate = await test.step('Set up the agents and their chat history', async () => {
         await expect(window.getByText('No local agents yet')).toBeVisible({ timeout: 20_000 });
-        await desktop.evaluate(({ app }, fixtureModel) => {
+        const draftGate = await desktop.evaluateHandle(({ app }, fixtureModel) => {
           const { createRequire } = process.getBuiltinModule('node:module');
           const load = createRequire(`${app.getAppPath()}/package.json`);
           const { LettaAgentClient } = load(
@@ -1559,15 +1570,33 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
           ) as typeof import('@letta-ai/letta-agent-sdk');
           // eslint-disable-next-line @typescript-eslint/unbound-method -- The wrapper forwards the live client with call().
           const createAgent = LettaAgentClient.prototype.createAgent;
+          let conversations: InstanceType<typeof LettaAgentClient>['conversations'] | undefined;
           // Seed the named chat through the same Letta server the app will use for the test.
           LettaAgentClient.prototype.createAgent = async function (options) {
             const id = await createAgent.call(this, { ...options, model: fixtureModel });
             if (options?.name === 'Atlas') {
+              conversations = this.conversations;
               await this.conversations.create({ agentId: id, summary: 'Trip notes' });
             } else if (options?.name === 'Lyra') {
               LettaAgentClient.prototype.createAgent = createAgent;
             }
             return id;
+          };
+          let release = () => {};
+          return {
+            hold() {
+              if (!conversations) throw new Error('The fixture client is missing.');
+              const resource = conversations;
+              const list = resource.list.bind(resource);
+              const gate = new Promise<void>((resolve) => {
+                release = resolve;
+              });
+              resource.list = async (...args) => {
+                await gate;
+                return list(...args);
+              };
+            },
+            release: () => release(),
           };
         }, `ollama/${model}`);
 
@@ -1581,6 +1610,7 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
             timeout: 20_000,
           });
         }
+        return draftGate;
       });
       await lyra.click({ timeout: 20_000 });
       await expect(atlas.locator('.avatar-art svg')).toBeVisible();
@@ -1760,8 +1790,22 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await original.click();
       await expect(window.getByRole('heading', { name: 'Trip notes' })).toBeVisible();
       await expect(window.getByText('Send a message to start the conversation.')).toBeVisible();
+      await draftGate.evaluate((gate) => gate.hold());
+      const composer = window.getByRole('textbox', { name: 'Message Atlas' });
       await window.getByRole('button', { name: 'New Chat', exact: true }).click();
       await expect(window.getByRole('heading', { name: 'New chat', exact: true })).toBeVisible();
+      await expect(composer).toBeFocused();
+      await composer.fill('Typed before Letta responded');
+      await expect(
+        window.getByRole('button', { name: 'Send message', exact: true }),
+      ).toBeDisabled();
+      await test.info().attach('Typing before the draft is ready', {
+        body: await window.screenshot(),
+        contentType: 'image/png',
+      });
+      await draftGate.evaluate((gate) => gate.release());
+      await expect(window.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
+      await expect(composer).toHaveValue('Typed before Letta responded');
       await window.getByRole('button', { name: 'Back', exact: true }).click();
       await expect(window.getByRole('heading', { name: 'Trip notes' })).toBeVisible();
       await window.getByRole('button', { name: 'Hide sidebars' }).click();
@@ -1771,8 +1815,8 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await expect(window.getByRole('heading', { name: 'New chat', exact: true })).toBeVisible();
       await window.getByRole('button', { name: 'Show sidebars' }).click();
       await expect(rail).toBeVisible();
-      const composer = window.getByRole('textbox', { name: 'Message Atlas' });
       await expect(composer).toBeEnabled();
+      await expect(composer).toHaveValue('Typed before Letta responded');
       await composer.fill('Unsent draft');
       const newChat = window.getByRole('button', { name: 'New Chat', exact: true });
       await newChat.click();
@@ -1818,6 +1862,9 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await expect(defaultPin).toHaveCSS('opacity', '0');
       await ollamaOption.hover();
       await expect(defaultPin).toHaveCSS('opacity', '1');
+      await expect(defaultPin).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await defaultPin.hover();
+      await expect(defaultPin).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       await defaultPin.click();
       await expect(defaultPin).toHaveAttribute('aria-pressed', 'true');
       await expect(ollamaOption).toHaveAttribute('aria-pressed', 'false');
@@ -1935,6 +1982,10 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
           deadline?: number | null;
           sentIds: (string | undefined)[];
         } = { sentIds: [] };
+        let release = () => {};
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
         LettaAgentClient.prototype.resumeSession = function (...args) {
           const session = resumeSession.call(this, ...args);
           const { turns } = session as LettaCodeSession & {
@@ -1943,6 +1994,7 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
           observed.deadline = turns.requestTimeoutMs ?? null;
           const send = session.send.bind(session);
           session.send = async (...input) => {
+            await gate;
             await send(...input);
             observed.sentIds.push(input[1]?.otid);
           };
@@ -1950,12 +2002,25 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
         };
         return {
           observed,
+          release: () => release(),
           stopObserving() {
             LettaAgentClient.prototype.resumeSession = resumeSession;
           },
         };
       });
       await composer.press('Enter');
+      const sentImages = window.getByRole('group', { name: 'Attached images' });
+      const sentPreview = sentImages.getByRole('button', { name: 'Preview pasted-image.png' });
+      await expect(sentPreview).toBeVisible();
+      const sentImageBox = (await sentPreview.boundingBox())!;
+      const bubbleBox = (await window.locator('.message-user').last().boundingBox())!;
+      expect(sentImageBox.y + sentImageBox.height).toBeLessThan(bubbleBox.y);
+      await sentPreview.click();
+      const sentDialog = window.getByRole('dialog', { name: 'Image preview: pasted-image.png' });
+      await expect(sentDialog).toBeVisible();
+      await window.keyboard.press('Escape');
+      await expect(sentDialog).toBeHidden();
+      await expect(sentPreview).toBeFocused();
       const recent = conversations.getByRole('list', { name: 'Recent' });
       const repliedChat = recent.getByRole('button', { name: 'Say hello.', exact: true });
       await expect(repliedChat).toBeVisible();
@@ -1966,6 +2031,19 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await expect(conversationSpinner).toBeVisible();
       await expect(repliedChat).toHaveAccessibleDescription(/^Running · /);
       await expect(original.locator('.conversation-spinner')).toHaveCount(0);
+      // Letta still sees the first chat as empty until the gated send reaches the app server.
+      await newChat.click();
+      await expect(newChat).toBeEnabled();
+      await expect(window.getByRole('heading', { name: 'New chat', exact: true })).toBeVisible();
+      await expect(composer).toHaveValue('');
+      await expect(repliedChat).toHaveAttribute('aria-pressed', 'false');
+      await expect(conversationSpinner).toBeVisible();
+      await test.info().attach('New chat while the previous first message is sending', {
+        body: await window.screenshot(),
+        contentType: 'image/png',
+      });
+      await repliedChat.click();
+      await turn.evaluate((probe) => probe.release());
       await expect(conversationSpinnerIcon).toHaveCSS('animation-name', 'conversation-spin');
       const thinking = window.getByRole('status').filter({ hasText: 'Thinking…' });
       await expect(thinking).toBeVisible();
@@ -2052,6 +2130,24 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await repliedChat.click();
       await expect(window.getByRole('article').getByText('Say hello.')).toBeVisible();
       await expect(window.getByText('Hello from local Letta.', { exact: true })).toBeVisible();
+      await expect(sentPreview).toBeVisible();
+      await expect
+        .poll(() =>
+          sentPreview.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth),
+        )
+        .toBeGreaterThan(0);
+      await test.info().attach('Sent image thumbnail', {
+        body: await window.screenshot(),
+        contentType: 'image/png',
+      });
+      await sentPreview.press('Enter');
+      await expect(sentDialog).toBeVisible();
+      await test.info().attach('Expanded sent image', {
+        body: await window.screenshot(),
+        contentType: 'image/png',
+      });
+      await sentDialog.getByRole('button', { name: 'Close image preview' }).click();
+      await expect(sentDialog).toBeHidden();
       await original.hover();
       await conversations.getByRole('button', { name: 'Pin Trip notes', exact: true }).click();
       await expect(original).toHaveAccessibleDescription(/^Pinned/);
