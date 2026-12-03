@@ -339,6 +339,9 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
         const finishCloudQueueTurn = new Promise<void>((resolve) =>
           ipcMain.once('violet-test:finish-cloud-queue-turn', () => resolve()),
         );
+        const finishCloudQueueFollowUp = new Promise<void>((resolve) =>
+          ipcMain.once('violet-test:finish-cloud-queue-follow-up', () => resolve()),
+        );
         let answerNotification = '';
         let cloudQueueCompleted: Array<{
           id: string;
@@ -700,6 +703,15 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
                 if (cloudQueueTurnIndex === 0) {
                   cloudQueueTurnIndex = 1;
                   yield {
+                    type: 'stream_event',
+                    event: {
+                      message_type: 'user_message',
+                      id: 'msg-cloud-initial',
+                      content: 'Start cloud queue turn',
+                    },
+                    uuid: 'msg-cloud-initial',
+                  };
+                  yield {
                     type: 'assistant',
                     content: 'Working on cloud queue turn.',
                     uuid: 'fixture-cloud-queue-1',
@@ -718,6 +730,7 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
                     });
                   }
                   while (pendingEvents.length) yield pendingEvents.shift()!;
+                  yield { type: 'queue_update', queue: runtimeQueue.slice(1) };
                   yield { type: 'result', success: true };
                   return;
                 }
@@ -725,19 +738,35 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
                 yield { type: 'queue_update', queue: [...runtimeQueue] };
                 if (next) {
                   yield {
-                    type: 'stream_event',
-                    event: {
-                      message_type: 'user_message',
-                      otid: next.clientMessageId,
-                      content: next.content,
-                    },
-                    uuid: `user-${next.id}`,
-                  };
-                  yield {
                     type: 'assistant',
                     content: 'Handled queued cloud follow-up.',
                     uuid: 'fixture-cloud-queue-2',
                   };
+                  yield {
+                    type: 'stream_event',
+                    event: {
+                      message_type: 'user_message',
+                      id: `user-msg-${next.id}`,
+                      otid: next.clientMessageId,
+                      content: next.content,
+                    },
+                    uuid: `user-msg-${next.id}`,
+                  };
+                  yield {
+                    type: 'stream_event',
+                    event: {
+                      message_type: 'user_message',
+                      id: `msg-${next.id}`,
+                      content: next.content,
+                    },
+                    uuid: `msg-${next.id}`,
+                  };
+                  yield {
+                    type: 'assistant',
+                    content: 'Live echo received.',
+                    uuid: 'echo-received',
+                  };
+                  await finishCloudQueueFollowUp;
                   cloudQueueCompleted = [
                     {
                       id: 'saved-cloud-queue-reply-2',
@@ -1127,6 +1156,7 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
     await composer.fill('Start cloud queue turn');
     await sendMessage.click();
     await expect(transcript.getByText('Working on cloud queue turn.')).toBeVisible();
+    await expect(transcript.getByText('Start cloud queue turn', { exact: true })).toHaveCount(1);
     await expect(window.getByRole('button', { name: 'Stop response' })).toBeVisible();
     await composer.fill('Skip this cloud item');
     await window.getByRole('button', { name: 'Queue message' }).click();
@@ -1146,6 +1176,8 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
         .boundingBox(),
     ]);
     expect(cloudQueueBox!.y + cloudQueueBox!.height).toBeLessThan(cloudComposerBox!.y);
+    expect(cloudQueueBox!.x).toBe(cloudComposerBox!.x);
+    expect(cloudQueueBox!.width).toBe(cloudComposerBox!.width);
     expect(cloudRemoveBox!.x).toBeGreaterThan(cloudItemTextBox!.x + cloudItemTextBox!.width);
     await cloudQueue
       .getByRole('button', { name: 'Remove queued message: Skip this cloud item' })
@@ -1153,7 +1185,11 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
     await expect(cloudQueue.getByRole('listitem')).toHaveCount(1);
     await expect(cloudQueue.getByText('Skip this cloud item')).toHaveCount(0);
     await desktop.evaluate(({ ipcMain }) => ipcMain.emit('violet-test:finish-cloud-queue-turn'));
-    await expect(transcript.getByText('Run this cloud item', { exact: true })).toBeVisible();
+    await expect(transcript.getByText('Live echo received.', { exact: true })).toBeVisible();
+    await expect(transcript.getByText('Run this cloud item', { exact: true })).toHaveCount(1);
+    await desktop.evaluate(({ ipcMain }) =>
+      ipcMain.emit('violet-test:finish-cloud-queue-follow-up'),
+    );
     await expect(
       transcript.getByText('Handled queued cloud follow-up.', { exact: true }),
     ).toBeVisible();

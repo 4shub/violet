@@ -2421,7 +2421,7 @@ span.activity-shimmer {
   padding: 0 clamp(16px, 3vw, 38px) 20px;
 }
 .queued-messages {
-  margin: 0 10px 8px;
+  margin: 0 0 8px;
   padding: 0;
   list-style: none;
   background: var(--color-surface);
