@@ -38,6 +38,30 @@ function mockSession() {
 }
 
 describe('TurnQueue', () => {
+  it('preserves image previews in queued fallback messages and user deltas', async () => {
+    const queue = new TurnQueue(() => {});
+    const { session } = mockSession();
+    await queue.attachSession(session);
+    await queue.enqueue(
+      {
+        text: 'Look at this',
+        attachments: [{ name: 'photo.png', bytes: new Uint8Array([1, 2, 3]).buffer }],
+      },
+      'image-1',
+    );
+    const images = [{ name: 'photo.png', url: 'data:image/png;base64,AQID' }];
+    expect(queue.prepareNextTurn().fallbackUserMessages).toEqual([
+      { id: 'image-1', role: 'user', text: 'Look at this\n📎 photo.png', images },
+    ]);
+    expect(
+      queue.handleUserMessageDelta({
+        message_type: 'user_message',
+        otid: 'image-1',
+        content: 'Look at this',
+      }).message,
+    ).toEqual({ id: 'image-1', role: 'user', text: 'Look at this\n📎 photo.png', images });
+  });
+
   it('buffers items queued before attachSession, supports instant unqueue, and flushes remaining FIFO', async () => {
     const onChange = vi.fn();
     const queue = new TurnQueue(onChange);

@@ -2,6 +2,7 @@ import {
   firstMessageTitle,
   mainChat,
   messagePreview,
+  inputImages,
   queuedMessagePreview,
   type Agent,
   type ChatApi,
@@ -427,7 +428,7 @@ export function createDemoChat(scenario: Scenario): ChatApi {
       };
       return Promise.resolve();
     },
-    createConversation: (agentId, projectId) => {
+    createConversation: (agentId, projectId, sendingDraftIds) => {
       const assigned = new Set(
         projectStore
           .filter((item) => item.agentId === agentId)
@@ -440,6 +441,8 @@ export function createDemoChat(scenario: Scenario): ChatApi {
         (item) =>
           item.agentId === agentId &&
           item.title === 'New chat' &&
+          !sendingDraftIds?.includes(item.id) &&
+          !activeQueues.has(item.id) &&
           !history.get(item.id)?.length &&
           (project ? project.conversationIds.includes(item.id) : !assigned.has(item.id)),
       );
@@ -578,6 +581,7 @@ export function createDemoChat(scenario: Scenario): ChatApi {
           id: `user-${++sequence}`,
           role: 'user',
           text: messagePreview(turnInput),
+          images: inputImages(turnInput),
         };
         const reply: Message = { id: `assistant-${++sequence}`, role: 'assistant', text: '' };
         const before = [...messages, user];

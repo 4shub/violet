@@ -55,8 +55,8 @@ export const chat = {
     scheduledFor?: string,
   ) => window.violet.changeSchedule(agentId, scheduleId, action, scheduledFor),
   listMessages: (conversationId: string) => window.violet.listMessages(conversationId),
-  createConversation: (agentId: string, projectId?: string) =>
-    window.violet.createConversation(agentId, projectId),
+  createConversation: (agentId, projectId, sendingDraftIds) =>
+    window.violet.createConversation(agentId, projectId, sendingDraftIds),
   listProjects: (agentId: string) => window.violet.listProjects(agentId),
   chooseProjectDirectory: () => window.violet.chooseProjectDirectory(),
   createProject: (...args: Parameters<ChatApi['createProject']>) =>
