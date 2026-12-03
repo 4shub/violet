@@ -2358,7 +2358,10 @@ span.activity-shimmer {
     border: 1px solid currentColor;
     border-radius: inherit;
     content: '';
-    animation: activity-ring-pulse var(--thinking-shimmer-duration) ease-out infinite;
+    animation: activity-ring-pulse var(--activity-ring-thinking-duration) ease-out infinite;
+  }
+  .message-activity:not([open]) > summary:has(.activity-shimmer) > .activity-ring-working::after {
+    animation-duration: var(--activity-ring-working-duration);
   }
   .activity-shimmer {
     color: transparent;

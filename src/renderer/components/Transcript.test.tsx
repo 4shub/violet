@@ -165,6 +165,7 @@ describe('ActivityGroup', () => {
       />,
     );
     expect(duringTool).toContain('activity-shimmer');
+    expect(duringTool).toContain('activity-ring-working');
     expect(duringTool).toContain('Reading README.md');
 
     const afterToolWhileWaiting = renderToStaticMarkup(
@@ -176,6 +177,7 @@ describe('ActivityGroup', () => {
       />,
     );
     expect(afterToolWhileWaiting).toContain('activity-shimmer');
+    expect(afterToolWhileWaiting).not.toContain('activity-ring-working');
     expect(afterToolWhileWaiting).toContain('Thinking…');
   });
 });

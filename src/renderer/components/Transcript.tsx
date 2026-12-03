@@ -374,7 +374,12 @@ export function ActivityGroup({
       className="message-activity"
       expanded={expanded.has(id)}
       onToggle={(open) => onToggle(id, open)}
-      marker={<span className="activity-ring" aria-hidden="true" />}
+      marker={
+        <span
+          className={latestTool ? 'activity-ring activity-ring-working' : 'activity-ring'}
+          aria-hidden="true"
+        />
+      }
       label={active ? <span className="activity-shimmer">{label}</span> : label}
     >
       {group.map((entry) =>
