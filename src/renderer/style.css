@@ -2158,6 +2158,34 @@ span.activity-shimmer {
 .message-user {
   justify-content: end;
 }
+.message-images {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: 8px;
+  margin: 0 0 8px auto;
+  max-width: min(85%, 570px);
+}
+.message-image-thumbnail {
+  width: 88px;
+  height: 88px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-medium);
+  background: var(--color-hover);
+  cursor: zoom-in;
+}
+.message-image-thumbnail > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.message-image-unavailable {
+  color: var(--color-muted);
+  font-size: var(--font-size-small);
+}
 .message-user > div {
   max-width: min(85%, 570px);
   background: var(--color-bubble);

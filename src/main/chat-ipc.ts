@@ -28,6 +28,8 @@ import {
   cloudChannel,
   cloudTurnChannel,
   firstMessageTitle,
+  inputImages,
+  contentImages,
   mainChat,
   messagePreview,
   modelProviderId,
@@ -35,6 +37,7 @@ import {
   type ConnectedProvider,
   type Conversation,
   type Message,
+  type MessageImage,
   type MessageTiming,
   type ModelCatalog,
   type ProviderOption,
@@ -99,6 +102,7 @@ function isUntitledConversation(conversation: LettaConversation) {
 function transcript(
   rows: readonly TranscriptRow[],
   timing: (row: TranscriptRow) => MessageTiming | undefined,
+  imagesById?: ReadonlyMap<string, MessageImage[] | undefined>,
 ): Message[] {
   const responses = new Map<string, AskUserQuestionResponse>();
   const messages = rows.flatMap((row): Message[] => {
@@ -137,7 +141,10 @@ function transcript(
               },
             )
         : row.text;
-    return text.trim() ? [{ id: row.key, ...timing(row), role: row.kind, text }] : [];
+    const images = row.kind === 'user' && row.uuid ? imagesById?.get(row.uuid) : undefined;
+    return text.trim() || images?.length
+      ? [{ id: row.key, ...timing(row), role: row.kind, text, ...(images ? { images } : {}) }]
+      : [];
   });
   return messages.map((message) =>
     message.role === 'question'
@@ -384,6 +391,13 @@ export function registerChatIpc(
       ? await mainChatPage(conversationId, 100, workspaceId)
       : await client.conversations.listMessages(conversationId, { limit: 100, order: 'desc' });
     const dates = new Map(page.messages.map(({ id, date }) => [id, Date.parse(date)]));
+    const imagesById = new Map(
+      page.messages.flatMap((message) =>
+        message.message_type === 'user_message'
+          ? [[message.id, contentImages(message.content)] as const]
+          : [],
+      ),
+    );
     function timestamp(id?: string) {
       const time = id ? dates.get(id) : undefined;
       return Number.isFinite(time) ? time : undefined;
@@ -399,6 +413,7 @@ export function registerChatIpc(
             (row.kind === 'tool_call' ? timestamp(row.result?.uuid) : undefined),
         };
       },
+      imagesById,
     );
     return { messages, lastMessageAt: page.messages[0]?.date ?? null };
   }
@@ -979,7 +994,10 @@ export function registerChatIpc(
         await session.send(content, { otid });
         let committedMessages: Message[] = response
           ? markQuestionAnswered(previous, response)
-          : [...previous, { id: otid, role: 'user', text: messagePreview(input) }];
+          : [
+              ...previous,
+              { id: otid, role: 'user', text: messagePreview(input), images: inputImages(input) },
+            ];
         messages = committedMessages;
         messagesReady = true;
         if (response) publish(true);

@@ -2,6 +2,7 @@ import {
   firstMessageTitle,
   mainChat,
   messagePreview,
+  inputImages,
   queuedMessagePreview,
   type Agent,
   type ChatApi,
@@ -578,6 +579,7 @@ export function createDemoChat(scenario: Scenario): ChatApi {
           id: `user-${++sequence}`,
           role: 'user',
           text: messagePreview(turnInput),
+          images: inputImages(turnInput),
         };
         const reply: Message = { id: `assistant-${++sequence}`, role: 'assistant', text: '' };
         const before = [...messages, user];
