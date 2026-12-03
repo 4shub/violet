@@ -2310,7 +2310,7 @@ ul {
   font-weight: var(--font-weight-semibold);
 }
 .message-activity {
-  --activity-cycle-duration: calc(var(--activity-thinking-duration) * var(--activity-cycle-scale));
+  --activity-cycle-duration: calc(var(--activity-duration) * var(--activity-cycle-scale));
   min-width: 0;
   margin-inline-start: calc(var(--avatar-size-small) + 10px);
   color: var(--color-muted);
@@ -2324,9 +2324,6 @@ ul {
 }
 .message-activity > summary::-webkit-details-marker {
   display: none;
-}
-.message-activity > summary:has(> .activity-ring-working) {
-  --activity-cycle-duration: calc(var(--activity-working-duration) * var(--activity-cycle-scale));
 }
 .activity-ring {
   position: relative;
@@ -2359,10 +2356,14 @@ span.activity-shimmer {
   .message-activity > summary:has(> .activity-shimmer) > .activity-ring::after {
     position: absolute;
     inset: 0;
-    border: 1px solid currentColor;
+    border: 1px solid var(--color-text);
     border-radius: inherit;
     content: '';
     animation: activity-ring-pulse var(--activity-cycle-duration) ease-out infinite;
+  }
+  .activity-ring-working {
+    --activity-pulse-start-scale: 0.2;
+    --activity-pulse-end-scale: 1;
   }
   .message-activity[open] > summary > .activity-ring::after {
     visibility: hidden;
@@ -2377,21 +2378,17 @@ span.activity-shimmer {
     );
     background-size: 220% 100%;
     background-clip: text;
-    animation: thinking-shimmer var(--activity-cycle-duration) linear infinite backwards;
-  }
-  .message-activity > summary > .activity-shimmer {
-    /* Start the sweep at the 70% keyframe where the inward pulse reaches the center. */
-    animation-delay: calc(var(--activity-cycle-duration) * 0.7);
+    animation: thinking-shimmer var(--activity-cycle-duration) linear infinite;
   }
 }
 @keyframes activity-ring-pulse {
   from {
-    transform: scale(1);
+    transform: scale(var(--activity-pulse-start-scale, 1));
     opacity: 1;
   }
   70%,
   to {
-    transform: scale(0);
+    transform: scale(var(--activity-pulse-end-scale, 0));
     opacity: 0;
   }
 }

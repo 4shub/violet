@@ -83,8 +83,7 @@
   --subscription-meter-size: 16px;
   --activity-ring-size: 10px;
   --activity-ring-fill-duration: 240ms;
-  --activity-thinking-duration: 1.9s;
-  --activity-working-duration: 900ms;
+  --activity-duration: 1.9s;
   --activity-cycle-scale: 1;
   --provider-tile-height: 70px;
   --provider-tile-gap: 6px;
