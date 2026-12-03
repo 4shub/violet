@@ -165,6 +165,7 @@ export function ModelPicker({
               {matches.map(({ handle, label, choice, providerId }) => {
                 const pinned = pinnedModel === handle;
                 const showPin = onPinModel && (handles.has(handle) || pinned);
+                const pinLabel = pinned ? 'Remove default model' : 'Make default model';
                 return (
                   <li key={handle} className={showPin ? 'model-row-pinnable' : undefined}>
                     <button
@@ -181,27 +182,30 @@ export function ModelPicker({
                       </span>
                     </button>
                     {showPin && (
-                      <button
-                        className="model-pin"
-                        type="button"
-                        aria-label={`Default for new chats: ${label || handle}`}
-                        aria-pressed={pinned}
-                        title={
-                          pinned ? 'Remove default for new chats' : 'Set as default for new chats'
-                        }
-                        onClick={() => onPinModel(pinned ? undefined : handle)}
-                      >
-                        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16">
-                          <path
-                            d="m9.5 2 4.5 4.5-2.3.8-2 2 .3 2.7L4 6l2.7.3 2-2 .8-2.3ZM7 9l-4 4"
-                            fill={pinned ? 'currentColor' : 'none'}
-                            stroke="currentColor"
-                            strokeWidth="1.25"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        </svg>
-                      </button>
+                      <>
+                        <button
+                          className="model-pin"
+                          type="button"
+                          aria-label={`Default for new chats: ${label || handle}`}
+                          aria-description={pinLabel}
+                          aria-pressed={pinned}
+                          onClick={() => onPinModel(pinned ? undefined : handle)}
+                        >
+                          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16">
+                            <path
+                              d="m9.5 2 4.5 4.5-2.3.8-2 2 .3 2.7L4 6l2.7.3 2-2 .8-2.3ZM7 9l-4 4"
+                              fill={pinned ? 'currentColor' : 'none'}
+                              stroke="currentColor"
+                              strokeWidth="1.25"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </svg>
+                        </button>
+                        <span role="tooltip" className="model-pin-tooltip">
+                          {pinLabel}
+                        </span>
+                      </>
                     )}
                   </li>
                 );

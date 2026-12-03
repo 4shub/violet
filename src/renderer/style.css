@@ -306,6 +306,7 @@ ul {
 .selection-name-tooltip,
 .composer-icon-tooltip,
 .model-tooltip,
+.model-pin-tooltip,
 .memory-tile-tooltip {
   position: fixed;
   inset: auto;
@@ -2861,11 +2862,13 @@ span.activity-shimmer {
 }
 .model-row-pinnable {
   position: relative;
+  anchor-scope: --model-pin-trigger;
 }
 .model-popover .model-row-pinnable .model-option {
   padding-inline-end: 36px;
 }
 .model-popover .model-pin {
+  anchor-name: --model-pin-trigger;
   position: absolute;
   inset-inline-end: 4px;
   top: 50%;
@@ -2892,6 +2895,17 @@ span.activity-shimmer {
 .model-popover .model-pin:hover {
   color: var(--color-accent-text);
   background: color-mix(in srgb, currentColor 14%, transparent);
+}
+.model-pin-tooltip {
+  display: none;
+  position-anchor: --model-pin-trigger;
+  position-area: top span-left;
+  margin-bottom: 6px;
+  width: max-content;
+  z-index: 1;
+}
+.model-pin:is(:hover, :focus-visible) + .model-pin-tooltip {
+  display: block;
 }
 .model-popover small {
   display: block;

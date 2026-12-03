@@ -258,7 +258,7 @@ function Workspace({
   const [created, setCreated] = useState<Record<string, Conversation[]>>({});
   const [creatingChat, setCreatingChat] = useState(false);
   const [draftOpenings, setDraftOpenings] = useState<
-    Record<string, { projectId?: string; error?: string }>
+    Record<string, { projectId?: string; model?: string; error?: string }>
   >({});
   const [conversationChanges, setConversationChanges] = useState<
     Record<string, ConversationAction>
@@ -348,7 +348,7 @@ function Workspace({
   const opening = targetId ? draftOpenings[targetId] : undefined;
   const conversation: Conversation | undefined =
     opening && targetId
-      ? { id: targetId, title: 'New chat', draft: true, lastMessageAt: null }
+      ? { id: targetId, title: 'New chat', draft: true, lastMessageAt: null, model: opening.model }
       : main && main.id === targetId
         ? main
         : (allConversations.find(({ id }) => id === targetId) ??
@@ -540,8 +540,9 @@ function Workspace({
     baseProjects: Project[],
   ) {
     const revision = navigationRevision.current;
+    const model = pinnedModels.get(agentId);
     setCreatingChat(true);
-    setDraftOpenings((current) => ({ ...current, [pendingId]: { projectId } }));
+    setDraftOpenings((current) => ({ ...current, [pendingId]: { projectId, model } }));
     try {
       // The first user message may not have reached Letta yet, but its chat isn't a draft anymore.
       const sendingDraftIds = Object.values(turns).flatMap((turn) =>
@@ -549,12 +550,7 @@ function Workspace({
           ? [turn.pendingConversation.id]
           : [],
       );
-      const item = await api.createConversation(
-        agentId,
-        projectId,
-        sendingDraftIds,
-        pinnedModels.get(agentId),
-      );
+      const item = await api.createConversation(agentId, projectId, sendingDraftIds, model);
       moveChatDraft(preferenceScope, pendingId, item.id);
       setCreated((current) => ({
         ...current,
@@ -591,7 +587,7 @@ function Workspace({
     } catch (error) {
       setDraftOpenings((current) => ({
         ...current,
-        [pendingId]: { projectId, error: describeError(error) },
+        [pendingId]: { projectId, model, error: describeError(error) },
       }));
     } finally {
       setCreatingChat(false);
