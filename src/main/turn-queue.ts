@@ -26,6 +26,16 @@ interface TrackedQueueItem {
   expectedInCurrentTurn?: boolean;
 }
 
+interface UserEcho {
+  text: string;
+  synthetic: boolean;
+  correlationId?: string;
+}
+
+function nonemptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value ? value : undefined;
+}
+
 function extractContentText(content: unknown): string {
   if (typeof content === 'string') {
     return content.replace(/^(?:\s*<system-reminder>[\s\S]*?<\/system-reminder>)+\s*/, '').trim();
@@ -52,6 +62,9 @@ export class TurnQueue {
   private readonly externalItems = new Map<string, QueuedMessage>();
   private session?: QueueableSession;
   private initialOtid?: string;
+  private initialText?: string;
+  private readonly seenUserIds = new Set<string>();
+  private readonly unmatchedEchoes: UserEcho[] = [];
   private initialTurnStarted = false;
   private flushing?: Promise<void>;
   private closed = false;
@@ -77,8 +90,9 @@ export class TurnQueue {
     this.closed = true;
   }
 
-  setInitialOtid(otid: string) {
+  setInitialMessage(otid: string, content: SendMessage) {
     this.initialOtid = otid;
+    this.initialText = extractContentText(content);
   }
 
   async attachSession(session: QueueableSession, options?: { waitForTurnStart?: boolean }) {
@@ -299,17 +313,38 @@ export class TurnQueue {
     const record = event as Record<string, unknown>;
     if (record.message_type !== 'user_message') return { initial: false, message: null };
 
-    const otid =
-      typeof record.otid === 'string' && record.otid
-        ? record.otid
-        : typeof record.client_message_id === 'string' && record.client_message_id
-          ? record.client_message_id
-          : undefined;
-    if (this.initialOtid && otid === this.initialOtid) {
-      return { initial: true, message: null };
-    }
+    const otid = nonemptyString(record.otid);
+    const clientId = nonemptyString(record.client_message_id);
+    const messageId = nonemptyString(record.id);
+    const correlationId = otid ?? clientId;
+    const ids = [otid, clientId, messageId].filter((id) => id !== undefined);
+    const replayed = ids.some((id) => this.seenUserIds.has(id));
+    for (const id of ids) this.seenUserIds.add(id);
+    if (replayed) return { initial: false, message: null };
 
     const rawText = extractContentText(record.content);
+    if (rawText && messageId) {
+      // Letta can emit a synthetic dequeue echo and a stored user message for
+      // the same input. Pair the two representations once if an OTID is absent.
+      const synthetic = messageId.startsWith('user-msg-');
+      const counterpart = this.unmatchedEchoes.findIndex(
+        (echo) =>
+          echo.synthetic !== synthetic &&
+          echo.text === rawText &&
+          (!echo.correlationId || !correlationId),
+      );
+      if (counterpart !== -1) {
+        this.unmatchedEchoes.splice(counterpart, 1);
+        return { initial: false, message: null };
+      }
+      this.unmatchedEchoes.push({ text: rawText, synthetic, correlationId });
+    }
+
+    const initial =
+      (this.initialOtid !== undefined && ids.includes(this.initialOtid)) ||
+      (!correlationId && Boolean(rawText) && rawText === this.initialText);
+    if (initial || rawText) this.initialText = undefined;
+    if (initial) return { initial: true, message: null };
 
     let maxSeq = this.lastDeliveredMaxSeq;
     const consuming: TrackedQueueItem[] = [];
@@ -321,7 +356,11 @@ export class TurnQueue {
     }
     this.lastDeliveredMaxSeq = maxSeq;
 
-    const matched = otid ? this.items.get(otid) : undefined;
+    const matched =
+      ids.map((id) => this.findTracked(id)).find(Boolean) ??
+      (!correlationId && rawText
+        ? consuming.find((item) => extractContentText(item.content) === rawText)
+        : undefined);
     if (matched) this.items.delete(matched.id);
     for (const item of consuming) this.items.delete(item.id);
 
@@ -343,11 +382,13 @@ export class TurnQueue {
 
     this.onChange();
     if (!text) return { initial: false, message: null };
-    const id = otid ?? (typeof record.id === 'string' && record.id ? record.id : randomUUID());
+    const id = matched?.id ?? correlationId ?? messageId ?? randomUUID();
     return { initial: false, message: { id, role: 'user', text } };
   }
 
   prepareNextTurn(): { continue: boolean; fallbackUserMessages: Message[] } {
+    this.initialText = undefined;
+    this.unmatchedEchoes.length = 0;
     for (const item of [...this.items.values()]) {
       if (item.expectedInCurrentTurn) this.items.delete(item.id);
     }

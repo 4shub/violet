@@ -975,7 +975,7 @@ export function registerChatIpc(
           : undefined;
         if (turn.stopped) return { messages };
         const otid = randomUUID();
-        turnQueue.setInitialOtid(otid);
+        turnQueue.setInitialMessage(otid, content);
         await session.send(content, { otid });
         let committedMessages: Message[] = response
           ? markQuestionAnswered(previous, response)
@@ -1027,7 +1027,14 @@ export function registerChatIpc(
                 commitSegment(accumulator.rows());
                 accumulator.reset();
                 lastRows = undefined;
-                committedMessages = [...committedMessages, delta.message];
+                const userMessage = delta.message;
+                // Output can arrive before the user echo. If we've already
+                // shown a queue fallback, replace it in place rather than append.
+                committedMessages = committedMessages.some(({ id }) => id === userMessage.id)
+                  ? committedMessages.map((message) =>
+                      message.id === userMessage.id ? userMessage : message,
+                    )
+                  : [...committedMessages, userMessage];
                 messages = committedMessages;
                 publish(true);
                 continue;

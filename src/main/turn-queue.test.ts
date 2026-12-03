@@ -160,7 +160,7 @@ describe('TurnQueue', () => {
   it('ignores initial turn queue_update and user_message delta and waits to flush until turn starts', async () => {
     const queue = new TurnQueue(() => {});
     const { session, sent } = mockSession();
-    queue.setInitialOtid('otid-initial');
+    queue.setInitialMessage('otid-initial', 'Initial turn');
     await queue.attachSession(session, { waitForTurnStart: true });
 
     await queue.enqueue(textInput('Queued right away'), 'otid-queued');
@@ -179,6 +179,63 @@ describe('TurnQueue', () => {
 
     await queue.markInitialTurnStarted();
     expect(sent).toEqual([{ content: 'Queued right away', otid: 'otid-queued' }]);
+  });
+
+  it.each([false, true])(
+    'keeps one initial bubble with either echo order (stored first: %s)',
+    (storedFirst) => {
+      const queue = new TurnQueue(() => {});
+      queue.setInitialMessage('initial', 'Hello');
+      const synthetic = {
+        message_type: 'user_message',
+        id: 'user-msg-1',
+        otid: 'initial',
+        content: 'Hello',
+      };
+      const stored = {
+        message_type: 'user_message',
+        id: 'msg-1',
+        otid: null,
+        content: '<system-reminder>Context</system-reminder>\nHello',
+      };
+      const [first, second] = storedFirst ? [stored, synthetic] : [synthetic, stored];
+      expect(queue.handleUserMessageDelta(first)).toEqual({ initial: true, message: null });
+      expect(queue.handleUserMessageDelta(second).message).toBeNull();
+      expect(queue.handleUserMessageDelta(stored).message).toBeNull();
+    },
+  );
+
+  it('deduplicates a subagent echo and its persisted representation without swallowing repeats', () => {
+    const queue = new TurnQueue(() => {});
+    const note = { message_type: 'user_message', content: 'Subagent finished' };
+    expect(
+      queue.handleUserMessageDelta({ ...note, id: 'user-msg-1', otid: 'batch-1' }).message,
+    ).toMatchObject({ id: 'batch-1', text: note.content });
+    expect(queue.handleUserMessageDelta({ ...note, id: 'msg-1' }).message).toBeNull();
+    expect(
+      queue.handleUserMessageDelta({ ...note, id: 'msg-1', otid: 'server-1' }).message,
+    ).toBeNull();
+    expect(
+      queue.handleUserMessageDelta({ ...note, id: 'msg-2', otid: 'server-1' }).message,
+    ).toBeNull();
+    expect(
+      queue.handleUserMessageDelta({ ...note, id: 'msg-3', otid: 'server-2' }).message,
+    ).toMatchObject({ id: 'server-2', text: note.content });
+  });
+
+  it('uses the queued fallback identity for a late echo without a client ID', async () => {
+    const queue = new TurnQueue(() => {});
+    await queue.attachSession(mockSession().session);
+    await queue.enqueue(textInput('Next turn'), 'queued');
+    queue.handleQueueUpdate([sdkQueueItem('runtime', 'queued', 'Next turn')]);
+    queue.handleQueueUpdate([]);
+    const { fallbackUserMessages } = queue.prepareNextTurn();
+
+    const event = { message_type: 'user_message', id: 'msg-1', content: 'Next turn' };
+    expect(queue.handleUserMessageDelta(event).message).toEqual(fallbackUserMessages[0]);
+    expect(
+      queue.handleUserMessageDelta({ ...event, id: 'user-msg-1', otid: 'queued' }).message,
+    ).toBeNull();
   });
 
   it('continues for a third turn when a second queued item stays in queue_update during turn 2', async () => {
