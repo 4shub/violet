@@ -2694,7 +2694,7 @@ span.activity-shimmer {
   padding: 0;
   list-style: none;
 }
-.model-popover li button {
+.model-popover .model-option {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
@@ -2714,9 +2714,39 @@ span.activity-shimmer {
 .model-popover li button:focus-visible {
   outline-offset: -2px;
 }
-.model-popover li button[aria-pressed='true'] {
+.model-popover .model-option[aria-pressed='true'] {
   color: var(--color-accent-text);
   background: var(--color-selection);
+}
+.model-row-pinnable {
+  position: relative;
+}
+.model-popover .model-row-pinnable .model-option {
+  padding-inline-end: 36px;
+}
+.model-popover .model-pin {
+  position: absolute;
+  inset-inline-end: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-small);
+  color: var(--color-muted);
+  background: transparent;
+  opacity: 0;
+}
+.model-popover .model-row-pinnable:hover .model-pin,
+.model-popover .model-row-pinnable:focus-within .model-pin,
+.model-popover .model-pin[aria-pressed='true'] {
+  opacity: 1;
+}
+.model-popover .model-pin[aria-pressed='true'] {
+  color: var(--color-accent-text);
 }
 .model-popover small {
   display: block;

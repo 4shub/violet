@@ -770,6 +770,7 @@ export function registerChatIpc(
     agentId: string,
     workspaceId: string | undefined,
     projectId?: string,
+    model?: string,
   ): Promise<Conversation> {
     const scopeKey = scopedId(workspaceId, agentId);
     const allProjects = await projectStore.listProjects(scopeKey);
@@ -808,7 +809,7 @@ export function registerChatIpc(
       after = next;
     }
     draft ??= {
-      ...conversationSummary(await client.conversations.create({ agentId })),
+      ...conversationSummary(await client.conversations.create({ agentId, model })),
       draft: true,
     };
     if (project) {
@@ -820,14 +821,15 @@ export function registerChatIpc(
 
   handleWorkspace(
     channels.newConversation,
-    (_sender, client, workspaceId, rawAgentId, rawProjectId) => {
+    (_sender, client, workspaceId, rawAgentId, rawProjectId, rawModel) => {
       const agentId = readId(rawAgentId);
       const projectId = rawProjectId === undefined ? undefined : readId(rawProjectId);
+      const model = rawModel === undefined ? undefined : readId(rawModel);
       const key = `${scopedId(workspaceId, agentId)}:${projectId ?? ''}`;
       const pending = openingDrafts.get(key);
       if (pending) return pending;
 
-      const draft = openDraft(client, agentId, workspaceId, projectId).finally(() =>
+      const draft = openDraft(client, agentId, workspaceId, projectId, model).finally(() =>
         openingDrafts.delete(key),
       );
       openingDrafts.set(key, draft);

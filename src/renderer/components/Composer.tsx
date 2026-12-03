@@ -173,6 +173,8 @@ export function Composer({
   currentModel,
   getSubscriptionUsage,
   listModels,
+  pinnedModel,
+  onPinModel,
   conversationId,
   acceptFileDrop,
   cloud,
@@ -189,6 +191,8 @@ export function Composer({
   currentModel?: string;
   getSubscriptionUsage: ChatApi['getSubscriptionUsage'];
   listModels?: ChatApi['listModels'];
+  pinnedModel?: string;
+  onPinModel?: (model?: string) => void;
   conversationId: string;
   acceptFileDrop: boolean;
   cloud: boolean;
@@ -401,6 +405,8 @@ export function Composer({
           <ModelPicker
             currentModel={currentModel}
             model={model}
+            pinnedModel={pinnedModel}
+            onPinModel={onPinModel}
             listModels={listModels}
             disabled={disabled || busy}
             onChange={setModel}

@@ -1796,7 +1796,8 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await expect(initialModelTooltip).toBeHidden();
       const models = window.getByRole('group', { name: 'Available models' });
       const modelSearch = models.getByRole('searchbox', { name: 'Search models' });
-      const providerOption = models.getByRole('button', { name: /violet-provider-fixture/ });
+      const modelOptions = models.locator('.model-option');
+      const providerOption = modelOptions.filter({ hasText: 'violet-provider-fixture' });
       await expect(models).toHaveCSS('height', '300px');
       await expect(modelSearch).toBeFocused();
       await expect(providerOption).toBeVisible();
@@ -1805,14 +1806,28 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await expect(models.getByRole('status')).toHaveText('No models match your search.');
       await modelSearch.fill('OLLAMA VIOLET-ALTERNATE');
       await expect(providerOption).toHaveCount(0);
-      const ollamaOption = models.getByRole('button', { name: /violet-alternate/ });
+      const ollamaOption = modelOptions.filter({ hasText: 'violet-alternate' });
       await expect
         .poll(() =>
           ollamaOption.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth),
         )
         .toBeGreaterThan(0);
+      const defaultPin = models.getByRole('button', {
+        name: /Default for new chats: .*violet-alternate/,
+      });
+      await expect(defaultPin).toHaveCSS('opacity', '0');
+      await ollamaOption.hover();
+      await expect(defaultPin).toHaveCSS('opacity', '1');
+      await defaultPin.click();
+      await expect(defaultPin).toHaveAttribute('aria-pressed', 'true');
+      await expect(ollamaOption).toHaveAttribute('aria-pressed', 'false');
       await ollamaOption.click();
-      await composer.hover();
+      await modelButton.click();
+      await expect(modelSearch).toHaveValue('');
+      await expect(modelOptions.first()).toContainText('violet-alternate');
+      await expect(modelOptions.first()).toHaveAttribute('aria-pressed', 'true');
+      await window.keyboard.press('Escape');
+      await composer.click();
       await modelButton.hover();
       const selectedModelTooltip = window.getByRole('tooltip', { name: /violet-alternate/ });
       await expect(selectedModelTooltip).toBeVisible();
@@ -2013,9 +2028,24 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await expect(window.getByRole('button', { name: 'Stop response' })).toHaveCount(0);
       await expect(thinking).toHaveCount(0);
       await expect(window.getByRole('meter', { name: 'Subscription remaining' })).toHaveCount(0);
+      await window.reload();
+      await lyra.click();
+      await expect(window.getByRole('textbox', { name: 'Message Lyra' })).toBeEnabled();
+      await modelButton.click();
+      await expect(defaultPin).toHaveAttribute('aria-pressed', 'false');
+      await window.keyboard.press('Escape');
+      await atlas.click();
       await newChat.click();
       await expect(window.getByRole('heading', { name: 'New chat', exact: true })).toBeVisible();
       await expect(window.getByRole('article').getByText('Say hello.')).toHaveCount(0);
+      await modelButton.click();
+      await expect(modelOptions.first()).toContainText('violet-alternate');
+      await expect(modelOptions.first()).toHaveAttribute('aria-pressed', 'true');
+      await expect(defaultPin).toHaveAttribute('aria-pressed', 'true');
+      await defaultPin.click();
+      await expect(defaultPin).toHaveAttribute('aria-pressed', 'false');
+      await expect(modelOptions.first()).toHaveAttribute('aria-pressed', 'true');
+      await window.keyboard.press('Escape');
       await original.click();
       await expect(repliedChat).toHaveCount(1);
       await expect(repliedChat.locator('time')).toHaveText('Just now');

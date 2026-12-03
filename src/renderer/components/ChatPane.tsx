@@ -42,6 +42,8 @@ export function ChatPane({
   acceptFileDrop,
   listMessages,
   listModels,
+  pinnedModel,
+  onPinModel,
   cloud,
   deviceDirectories,
   getSubscriptionUsage,
@@ -56,6 +58,8 @@ export function ChatPane({
   acceptFileDrop: boolean;
   listMessages: ChatApi['listMessages'];
   listModels?: ChatApi['listModels'];
+  pinnedModel?: string;
+  onPinModel?: (model?: string) => void;
   cloud: boolean;
   deviceDirectories?: ChatApi['deviceDirectories'];
   getSubscriptionUsage: ChatApi['getSubscriptionUsage'];
@@ -139,6 +143,8 @@ export function ChatPane({
           currentModel={conversation.model ?? agent.model}
           getSubscriptionUsage={getSubscriptionUsage}
           listModels={listModels}
+          pinnedModel={pinnedModel}
+          onPinModel={onPinModel}
           conversationId={conversation.id}
           acceptFileDrop={acceptFileDrop}
           cloud={cloud}

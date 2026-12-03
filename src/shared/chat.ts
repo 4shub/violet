@@ -232,7 +232,11 @@ export interface ChatApi {
   listConversations: (agentId: string) => Promise<Conversation[]>;
   changeConversation: (agentId: string, id: string, action: ConversationAction) => Promise<void>;
   renameConversation: (agentId: string, id: string, title: string) => Promise<void>;
-  createConversation: (agentId: string, projectId?: string) => Promise<Conversation>;
+  createConversation: (
+    agentId: string,
+    projectId?: string,
+    model?: string,
+  ) => Promise<Conversation>;
   listProjects: (agentId: string) => Promise<Project[]>;
   chooseProjectDirectory: () => Promise<string | undefined>;
   createProject: (agentId: string, input: NewProject) => Promise<Project>;
