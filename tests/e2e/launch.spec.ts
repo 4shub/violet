@@ -1979,6 +1979,18 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
         };
       });
       await composer.press('Enter');
+      const sentImages = window.getByRole('group', { name: 'Attached images' });
+      const sentPreview = sentImages.getByRole('button', { name: 'Preview pasted-image.png' });
+      await expect(sentPreview).toBeVisible();
+      const sentImageBox = (await sentPreview.boundingBox())!;
+      const bubbleBox = (await window.locator('.message-user').last().boundingBox())!;
+      expect(sentImageBox.y + sentImageBox.height).toBeLessThan(bubbleBox.y);
+      await sentPreview.click();
+      const sentDialog = window.getByRole('dialog', { name: 'Image preview: pasted-image.png' });
+      await expect(sentDialog).toBeVisible();
+      await window.keyboard.press('Escape');
+      await expect(sentDialog).toBeHidden();
+      await expect(sentPreview).toBeFocused();
       const recent = conversations.getByRole('list', { name: 'Recent' });
       const repliedChat = recent.getByRole('button', { name: 'Say hello.', exact: true });
       await expect(repliedChat).toBeVisible();
@@ -2073,6 +2085,24 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await repliedChat.click();
       await expect(window.getByRole('article').getByText('Say hello.')).toBeVisible();
       await expect(window.getByText('Hello from local Letta.', { exact: true })).toBeVisible();
+      await expect(sentPreview).toBeVisible();
+      await expect
+        .poll(() =>
+          sentPreview.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth),
+        )
+        .toBeGreaterThan(0);
+      await test.info().attach('Sent image thumbnail', {
+        body: await window.screenshot(),
+        contentType: 'image/png',
+      });
+      await sentPreview.press('Enter');
+      await expect(sentDialog).toBeVisible();
+      await test.info().attach('Expanded sent image', {
+        body: await window.screenshot(),
+        contentType: 'image/png',
+      });
+      await sentDialog.getByRole('button', { name: 'Close image preview' }).click();
+      await expect(sentDialog).toBeHidden();
       await original.hover();
       await conversations.getByRole('button', { name: 'Pin Trip notes', exact: true }).click();
       await expect(original).toHaveAccessibleDescription(/^Pinned/);

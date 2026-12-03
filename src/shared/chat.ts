@@ -158,9 +158,62 @@ export interface MessageTiming {
   finishedAt?: number;
 }
 
+export interface MessageImage {
+  name: string;
+  url: string;
+}
+
+export function inputImages(input: ChatInput): MessageImage[] | undefined {
+  const images = input.attachments.flatMap(({ name, bytes }) => {
+    const mediaType = attachmentMediaType(name);
+    if (!mediaType) return [];
+    const data = new Uint8Array(bytes);
+    const chunks: string[] = [];
+    for (let offset = 0; offset < data.length; offset += 32_768) {
+      chunks.push(String.fromCharCode(...data.subarray(offset, offset + 32_768)));
+    }
+    return [{ name, url: `data:${mediaType};base64,${btoa(chunks.join(''))}` }];
+  });
+  return images.length ? images : undefined;
+}
+
+// Only embedded raster images are displayed; history must not trigger remote requests.
+export function isPreviewImageUrl(url: string) {
+  return /^data:image\/(?:png|jpeg|gif|webp);base64,[a-z\d+/=\s]+$/i.test(url);
+}
+
+export function contentImages(content: unknown): MessageImage[] | undefined {
+  if (!Array.isArray(content)) return;
+  const images: MessageImage[] = [];
+  let name: string | undefined;
+  for (const part of content) {
+    if (!part || typeof part !== 'object') continue;
+    const record = part as Record<string, unknown>;
+    if (record.type === 'text' && typeof record.text === 'string') {
+      name = /(?:^|\r?\n)Attachment: ([^\r\n]+)\s*$/.exec(record.text)?.[1]?.trim();
+    }
+    if (record.type !== 'image' || !record.source || typeof record.source !== 'object') continue;
+    const source = record.source as Record<string, unknown>;
+    const url =
+      typeof source.data === 'string' && typeof source.media_type === 'string'
+        ? `data:${source.media_type};base64,${source.data}`
+        : typeof source.url === 'string'
+          ? source.url
+          : '';
+    if (isPreviewImageUrl(url)) images.push({ name: name || `Image ${images.length + 1}`, url });
+    name = undefined;
+  }
+  return images.length ? images : undefined;
+}
+
 export type Message = MessageTiming &
   (
-    | { id: string; role: 'user' | 'assistant' | 'reasoning'; text: string }
+    | {
+        id: string;
+        role: 'user' | 'assistant' | 'reasoning';
+        text: string;
+        images?: MessageImage[];
+      }
     | {
         id: string;
         role: 'question';

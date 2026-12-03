@@ -2,6 +2,9 @@ import type { LettaCodeSession, SDKQueueItem, SendMessage } from '@letta-ai/lett
 import { randomUUID } from 'node:crypto';
 import {
   messagePreview,
+  inputImages,
+  contentImages,
+  type MessageImage,
   queuedMessagePreview,
   type ChatInput,
   type Message,
@@ -20,6 +23,7 @@ interface TrackedQueueItem {
   content: SendMessage;
   text: string;
   transcriptText: string;
+  images?: MessageImage[];
   runtimeItemId?: string;
   state: 'pending_send' | 'sent' | 'queued' | 'consuming' | 'removing';
   cancelRequested?: boolean;
@@ -142,6 +146,7 @@ export class TurnQueue {
       content,
       text,
       transcriptText,
+      images: inputImages(input),
       state: readyToSend ? 'sent' : 'pending_send',
     };
     this.items.set(id, item);
@@ -342,9 +347,15 @@ export class TurnQueue {
         : rawText || fallbackText;
 
     this.onChange();
-    if (!text) return { initial: false, message: null };
+    const images =
+      contentImages(record.content) ??
+      [...new Set([matched, ...consuming])].flatMap((item) => item?.images ?? []);
+    if (!text && !images.length) return { initial: false, message: null };
     const id = otid ?? (typeof record.id === 'string' && record.id ? record.id : randomUUID());
-    return { initial: false, message: { id, role: 'user', text } };
+    return {
+      initial: false,
+      message: { id, role: 'user', text, ...(images.length ? { images } : {}) },
+    };
   }
 
   prepareNextTurn(): { continue: boolean; fallbackUserMessages: Message[] } {
@@ -369,7 +380,12 @@ export class TurnQueue {
     for (const item of remaining) {
       item.expectedInCurrentTurn = true;
       if (item.state === 'sent' || item.state === 'consuming') {
-        fallbackUserMessages.push({ id: item.id, role: 'user', text: item.transcriptText });
+        fallbackUserMessages.push({
+          id: item.id,
+          role: 'user',
+          text: item.transcriptText,
+          ...(item.images ? { images: item.images } : {}),
+        });
       }
     }
     return { continue: true, fallbackUserMessages };
