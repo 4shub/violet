@@ -428,7 +428,7 @@ export function createDemoChat(scenario: Scenario): ChatApi {
       };
       return Promise.resolve();
     },
-    createConversation: (agentId, projectId, sendingDraftIds) => {
+    createConversation: (agentId, projectId, sendingDraftIds, model) => {
       const assigned = new Set(
         projectStore
           .filter((item) => item.agentId === agentId)
@@ -453,6 +453,7 @@ export function createDemoChat(scenario: Scenario): ChatApi {
         title: 'New chat',
         lastMessageAt: null,
         draft: true,
+        model,
       };
       chats.unshift(item);
       if (project && !project.conversationIds.includes(item.id)) {

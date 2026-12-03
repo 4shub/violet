@@ -201,6 +201,19 @@ function Workspace({
   const [favoriteError, setFavoriteError] = useState('');
   const [photoNotice, setPhotoNotice] = useState<{ agentId: string; message: string }>();
   const [selectedChats, setSelectedChats] = useState<Record<string, string>>({});
+  const pinnedModelsKey = `violet:pinned-models:${preferenceScope}`;
+  const [pinnedModels, setPinnedModels] = useState<ReadonlyMap<string, string>>(() => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(pinnedModelsKey) ?? '{}');
+      return new Map(
+        Object.entries(saved && typeof saved === 'object' ? saved : {}).filter(
+          ([, model]) => typeof model === 'string' && model,
+        ),
+      );
+    } catch {
+      return new Map();
+    }
+  });
   const mainChatPreferenceKey = `violet:hidden-main-chats:${preferenceScope}`;
   const [hiddenMainChats, setHiddenMainChats] = useState<ReadonlySet<string>>(() => {
     try {
@@ -484,6 +497,18 @@ function Workspace({
     remember(target);
   }
 
+  function pinModel(agentId: string, model?: string) {
+    const next = new Map(pinnedModels);
+    if (model) next.set(agentId, model);
+    else next.delete(agentId);
+    setPinnedModels(next);
+    try {
+      localStorage.setItem(pinnedModelsKey, JSON.stringify(Object.fromEntries(next)));
+    } catch {
+      // The preference still works for this session if storage is unavailable.
+    }
+  }
+
   function newChat(agentId: string, projectId?: string) {
     if (creatingChat) return;
     const baseProjects =
@@ -524,7 +549,12 @@ function Workspace({
           ? [turn.pendingConversation.id]
           : [],
       );
-      const item = await api.createConversation(agentId, projectId, sendingDraftIds);
+      const item = await api.createConversation(
+        agentId,
+        projectId,
+        sendingDraftIds,
+        pinnedModels.get(agentId),
+      );
       moveChatDraft(preferenceScope, pendingId, item.id);
       setCreated((current) => ({
         ...current,
@@ -911,6 +941,8 @@ function Workspace({
             acceptFileDrop={!settingsOpen && !view}
             listMessages={api.listMessages}
             listModels={settingsOpen ? undefined : api.listModels}
+            pinnedModel={pinnedModels.get(agent.id)}
+            onPinModel={(model) => pinModel(agent.id, model)}
             cloud={cloud}
             deviceDirectories={api.deviceDirectories}
             getSubscriptionUsage={api.getSubscriptionUsage}
