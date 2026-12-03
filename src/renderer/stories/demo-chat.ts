@@ -446,7 +446,10 @@ export function createDemoChat(scenario: Scenario): ChatApi {
           !history.get(item.id)?.length &&
           (project ? project.conversationIds.includes(item.id) : !assigned.has(item.id)),
       );
-      if (draft) return Promise.resolve(draft);
+      if (draft) {
+        draft.model = model;
+        return Promise.resolve(draft);
+      }
       const item = {
         id: `draft-${++sequence}`,
         agentId,

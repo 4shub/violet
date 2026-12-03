@@ -771,7 +771,12 @@ export function registerChatIpc(
           !(await history(client, conversation.id)).messages.length &&
           !sending()
         ) {
-          draft = { ...conversationSummary(conversation), draft: true };
+          // Reopening an unused draft should behave like creating a fresh conversation.
+          const selected =
+            (conversation.model ?? undefined) === model
+              ? conversation
+              : await client.conversations.update(conversation.id, { model: model ?? null });
+          draft = { ...conversationSummary(selected), draft: true };
           break;
         }
       }
