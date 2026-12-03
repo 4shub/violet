@@ -319,6 +319,7 @@ export interface ChatApi {
     agentId: string,
     projectId?: string,
     sendingDraftIds?: string[],
+    model?: string,
   ) => Promise<Conversation>;
   listProjects: (agentId: string) => Promise<Project[]>;
   chooseProjectDirectory: () => Promise<string | undefined>;

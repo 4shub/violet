@@ -737,6 +737,7 @@ export function registerChatIpc(
     workspaceId: string | undefined,
     projectId: string | undefined,
     sendingDraftIds: ReadonlySet<string>,
+    model?: string,
   ): Promise<Conversation> {
     const scopeKey = scopedId(workspaceId, agentId);
     const allProjects = await projectStore.listProjects(scopeKey);
@@ -780,7 +781,7 @@ export function registerChatIpc(
       after = next;
     }
     draft ??= {
-      ...conversationSummary(await client.conversations.create({ agentId })),
+      ...conversationSummary(await client.conversations.create({ agentId, model })),
       draft: true,
     };
     if (project) {
@@ -792,19 +793,31 @@ export function registerChatIpc(
 
   handleWorkspace(
     channels.newConversation,
-    (_sender, client, workspaceId, rawAgentId, rawProjectId, rawSendingDraftIds) => {
+    (_sender, client, workspaceId, rawAgentId, rawProjectId, rawSendingDraftIds, rawModel) => {
       const agentId = readId(rawAgentId);
       const projectId = rawProjectId === undefined ? undefined : readId(rawProjectId);
+      const model = rawModel === undefined ? undefined : readId(rawModel);
       if (rawSendingDraftIds !== undefined && !Array.isArray(rawSendingDraftIds))
         throw new Error('Invalid draft IDs.');
       const sendingDraftIds = new Set(rawSendingDraftIds?.map((id: unknown) => readId(id)));
-      const key = JSON.stringify([workspaceId, agentId, projectId, [...sendingDraftIds].sort()]);
+      const key = JSON.stringify([
+        workspaceId,
+        agentId,
+        projectId,
+        [...sendingDraftIds].sort(),
+        model,
+      ]);
       const pending = openingDrafts.get(key);
       if (pending) return pending;
 
-      const draft = openDraft(client, agentId, workspaceId, projectId, sendingDraftIds).finally(
-        () => openingDrafts.delete(key),
-      );
+      const draft = openDraft(
+        client,
+        agentId,
+        workspaceId,
+        projectId,
+        sendingDraftIds,
+        model,
+      ).finally(() => openingDrafts.delete(key));
       openingDrafts.set(key, draft);
       return draft;
     },
@@ -993,7 +1006,7 @@ export function registerChatIpc(
           : undefined;
         if (turn.stopped) return { messages };
         const otid = randomUUID();
-        turnQueue.setInitialOtid(otid);
+        turnQueue.setInitialMessage(otid, content);
         await session.send(content, { otid });
         let committedMessages: Message[] = response
           ? markQuestionAnswered(previous, response)
@@ -1048,7 +1061,14 @@ export function registerChatIpc(
                 commitSegment(accumulator.rows());
                 accumulator.reset();
                 lastRows = undefined;
-                committedMessages = [...committedMessages, delta.message];
+                const userMessage = delta.message;
+                // Output can arrive before the user echo. If we've already
+                // shown a queue fallback, replace it in place rather than append.
+                committedMessages = committedMessages.some(({ id }) => id === userMessage.id)
+                  ? committedMessages.map((message) =>
+                      message.id === userMessage.id ? userMessage : message,
+                    )
+                  : [...committedMessages, userMessage];
                 messages = committedMessages;
                 publish(true);
                 continue;

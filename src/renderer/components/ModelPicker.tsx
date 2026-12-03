@@ -1,20 +1,25 @@
 import { useCallback, useId, useRef, useState } from 'react';
-import { modelProviderId, type ChatApi } from '../../shared/chat';
+import { modelProviderId, type ChatApi, type ChatModel } from '../../shared/chat';
 import { useResource } from '../use-resource';
 import { ProviderLogo } from './ProviderLogo';
 
 const modelCacheMs = 30_000;
+type ModelOption = ChatModel & { choice?: string };
 
 export function ModelPicker({
   currentModel,
   model,
   listModels,
+  pinnedModel,
+  onPinModel,
   disabled,
   onChange,
 }: {
   currentModel?: string;
   model: string;
   listModels?: ChatApi['listModels'];
+  pinnedModel?: string;
+  onPinModel?: (model?: string) => void;
   disabled: boolean;
   onChange: (model: string) => void;
 }) {
@@ -40,7 +45,6 @@ export function ModelPicker({
   const currentLabel = models.find(({ handle }) => handle === selected)?.label || selected;
   const tooltip = currentLabel || 'Choose model';
   const terms = query.trim().toLowerCase().split(/\s+/);
-  const fallbackLabel = currentModel || 'Current model';
 
   function showHint() {
     if (!popover.current?.matches(':popover-open')) hint.current?.showPopover();
@@ -55,11 +59,26 @@ export function ModelPicker({
     return terms.every((term) => text.includes(term));
   }
 
-  const matches = models.filter(({ label, handle }) => matchesSearch(`${label} ${handle}`));
-  const showFallback =
-    models.length > 0 &&
-    !models.some(({ handle }) => handle === currentModel) &&
-    matchesSearch(fallbackLabel);
+  const handles = new Set(models.map(({ handle }) => handle));
+  const options: ModelOption[] = models.map((item) => ({ ...item, choice: item.handle }));
+  if (
+    !handles.has(currentModel ?? '') &&
+    (models.length || (pinnedModel === currentModel && pinnedModel))
+  ) {
+    options.unshift({
+      handle: currentModel ?? '',
+      label: currentModel || 'Current model',
+      choice: '',
+    });
+  }
+  for (const handle of new Set([model, pinnedModel])) {
+    if (handle && handle !== currentModel && !handles.has(handle)) {
+      options.push({ handle, label: handle, choice: handle === model ? model : undefined });
+    }
+  }
+  const matches = options
+    .filter(({ handle, label }) => matchesSearch(`${label} ${handle}`))
+    .sort((a, b) => Number(b.handle === selected) - Number(a.handle === selected));
 
   function choose(handle: string) {
     onChange(handle);
@@ -135,37 +154,58 @@ export function ModelPicker({
         <div className="model-popover-results" ref={results}>
           {catalog.status === 'loading' && <p role="status">Loading models…</p>}
           {catalog.status === 'error' && <p role="status">Couldn’t load models.</p>}
-          {catalog.status === 'ready' && models.length === 0 && (
+          {catalog.status === 'ready' && options.length === 0 && (
             <p role="status">No models available.</p>
           )}
-          {models.length > 0 && !showFallback && matches.length === 0 && (
+          {catalog.status === 'ready' && options.length > 0 && !matches.length && (
             <p role="status">No models match your search.</p>
           )}
-          {(showFallback || matches.length > 0) && (
+          {matches.length > 0 && (
             <ul>
-              {showFallback && (
-                <li>
-                  <button type="button" aria-pressed={!model} onClick={() => choose('')}>
-                    <ProviderLogo id={modelProviderId(currentModel)} />
-                    <span>{fallbackLabel}</span>
-                  </button>
-                </li>
-              )}
-              {matches.map(({ handle, label, providerId }) => (
-                <li key={handle}>
-                  <button
-                    type="button"
-                    aria-pressed={selected === handle}
-                    onClick={() => choose(handle)}
-                  >
-                    <ProviderLogo id={providerId ?? modelProviderId(handle)} />
-                    <span>
-                      {label || handle}
-                      {label && label !== handle && <small>{handle}</small>}
-                    </span>
-                  </button>
-                </li>
-              ))}
+              {matches.map(({ handle, label, choice, providerId }) => {
+                const pinned = pinnedModel === handle;
+                const showPin = onPinModel && (handles.has(handle) || pinned);
+                return (
+                  <li key={handle} className={showPin ? 'model-row-pinnable' : undefined}>
+                    <button
+                      className="model-option"
+                      type="button"
+                      aria-pressed={selected === handle}
+                      disabled={choice === undefined}
+                      onClick={() => choice !== undefined && choose(choice)}
+                    >
+                      <ProviderLogo id={providerId ?? modelProviderId(handle)} />
+                      <span>
+                        {label || handle}
+                        {label && handle && label !== handle && <small>{handle}</small>}
+                      </span>
+                    </button>
+                    {showPin && (
+                      <button
+                        className="model-pin"
+                        type="button"
+                        aria-label={`Default for new chats: ${label || handle}`}
+                        aria-pressed={pinned}
+                        title={
+                          pinned ? 'Remove default for new chats' : 'Set as default for new chats'
+                        }
+                        onClick={() => onPinModel(pinned ? undefined : handle)}
+                      >
+                        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16">
+                          <path
+                            d="m9.5 2 4.5 4.5-2.3.8-2 2 .3 2.7L4 6l2.7.3 2-2 .8-2.3ZM7 9l-4 4"
+                            fill={pinned ? 'currentColor' : 'none'}
+                            stroke="currentColor"
+                            strokeWidth="1.25"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>

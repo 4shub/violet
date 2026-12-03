@@ -57,8 +57,8 @@ export const chat = {
   listMessages: (conversationId: string) => window.violet.listMessages(conversationId),
   saveConversationDebugDump: (conversationId: string) =>
     window.violet.saveConversationDebugDump(conversationId),
-  createConversation: (agentId, projectId, sendingDraftIds) =>
-    window.violet.createConversation(agentId, projectId, sendingDraftIds),
+  createConversation: (...args: Parameters<ChatApi['createConversation']>) =>
+    window.violet.createConversation(...args),
   listProjects: (agentId: string) => window.violet.listProjects(agentId),
   chooseProjectDirectory: () => window.violet.chooseProjectDirectory(),
   createProject: (...args: Parameters<ChatApi['createProject']>) =>
