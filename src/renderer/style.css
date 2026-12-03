@@ -2114,38 +2114,6 @@ ul {
   width: max-content;
   margin-block-start: var(--message-gap);
 }
-span.activity-shimmer {
-  display: inline-block;
-}
-.activity-shimmer:has(.activity-command) {
-  max-inline-size: calc(100% - 1.5em);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: bottom;
-  white-space: pre;
-}
-@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  .activity-shimmer {
-    color: transparent;
-    background-image: linear-gradient(
-      90deg,
-      var(--color-muted) 30%,
-      var(--color-text) 50%,
-      var(--color-muted) 70%
-    );
-    background-size: 240% 100%;
-    background-clip: text;
-    animation: thinking-shimmer var(--thinking-shimmer-duration) linear infinite;
-  }
-}
-@keyframes thinking-shimmer {
-  from {
-    background-position: 100% center;
-  }
-  to {
-    background-position: 0% center;
-  }
-}
 .message {
   display: flex;
   align-items: start;
@@ -2342,10 +2310,95 @@ span.activity-shimmer {
   font-weight: var(--font-weight-semibold);
 }
 .message-activity {
+  --activity-cycle-duration: calc(var(--activity-duration) * var(--activity-cycle-scale));
   min-width: 0;
   margin-inline-start: calc(var(--avatar-size-small) + 10px);
   color: var(--color-muted);
   font-size: var(--font-size-detail);
+}
+.message-activity > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+}
+.message-activity > summary::-webkit-details-marker {
+  display: none;
+}
+.activity-ring {
+  position: relative;
+  align-self: start;
+  flex: none;
+  inline-size: var(--activity-ring-size);
+  block-size: var(--activity-ring-size);
+  margin-block-start: calc((1lh - var(--activity-ring-size)) / 2);
+  box-sizing: border-box;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+.message-activity[open] > summary > .activity-ring {
+  border-width: calc(var(--activity-ring-size) / 2);
+}
+span.activity-shimmer {
+  display: inline-block;
+}
+.activity-shimmer:has(.activity-command) {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  white-space: pre;
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .activity-ring {
+    transition: border-width var(--activity-ring-fill-duration) ease-out;
+  }
+  .message-activity > summary:has(> .activity-shimmer) > .activity-ring::after {
+    position: absolute;
+    inset: 0;
+    border: 1px solid var(--color-text);
+    border-radius: inherit;
+    content: '';
+    animation: activity-ring-pulse var(--activity-cycle-duration) ease-out infinite;
+  }
+  .activity-ring-working {
+    --activity-pulse-start-scale: 0.2;
+    --activity-pulse-end-scale: 1;
+  }
+  .message-activity[open] > summary > .activity-ring::after {
+    visibility: hidden;
+  }
+  .activity-shimmer {
+    color: transparent;
+    background-image: linear-gradient(
+      90deg,
+      var(--color-shimmer-base) 45%,
+      var(--color-text) 48% 52%,
+      var(--color-shimmer-base) 55%
+    );
+    background-size: 220% 100%;
+    background-clip: text;
+    animation: thinking-shimmer var(--activity-cycle-duration) linear infinite;
+  }
+}
+@keyframes activity-ring-pulse {
+  from {
+    transform: scale(var(--activity-pulse-start-scale, 1));
+    opacity: 1;
+  }
+  70%,
+  to {
+    transform: scale(var(--activity-pulse-end-scale, 0));
+    opacity: 0;
+  }
+}
+@keyframes thinking-shimmer {
+  from {
+    background-position: 100% center;
+  }
+  to {
+    background-position: 0% center;
+  }
 }
 .transcript-notifications {
   min-width: 0;

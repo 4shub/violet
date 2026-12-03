@@ -10,6 +10,7 @@
   --color-surface: #ffffff;
   --color-text: #262626;
   --color-muted: #616168;
+  --color-shimmer-base: #72727a;
   --color-border: #dcdce0;
   --color-border-strong: #e9e9ed;
   --color-hover: #e7e7eb;
@@ -80,7 +81,10 @@
   --composer-input-min-height: 48px;
   --composer-input-max-height: 160px;
   --subscription-meter-size: 16px;
-  --thinking-shimmer-duration: 1.5s;
+  --activity-ring-size: 10px;
+  --activity-ring-fill-duration: 240ms;
+  --activity-duration: 1.9s;
+  --activity-cycle-scale: 1;
   --provider-tile-height: 70px;
   --provider-tile-gap: 6px;
   --provider-grid-height: calc(3 * var(--provider-tile-height) + 2 * var(--provider-tile-gap));
