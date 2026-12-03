@@ -47,6 +47,7 @@ import { useTurns } from './use-turns';
 interface Destination {
   agentId: string;
   conversationId?: string;
+  paneKey?: string;
   view?: 'schedules' | 'memory';
   scheduleId?: string;
 }
@@ -241,7 +242,10 @@ function Workspace({
     project: Project;
   }>();
   const [created, setCreated] = useState<Record<string, Conversation[]>>({});
-  const [creation, setCreation] = useState<{ agentId: string; error?: string }>();
+  const [creatingChat, setCreatingChat] = useState(false);
+  const [draftOpenings, setDraftOpenings] = useState<
+    Record<string, { projectId?: string; error?: string }>
+  >({});
   const [conversationChanges, setConversationChanges] = useState<
     Record<string, ConversationAction>
   >({});
@@ -327,20 +331,27 @@ function Workspace({
     (agent ? conversations.result.status === 'loading' : agents.result.status === 'loading');
   const showConversationSkeleton = chatLoading && items.length === 0;
   const targetId = navigation.current?.conversationId ?? (agent && selectedChats[agent.id]);
-  const conversation =
-    main && main.id === targetId
-      ? main
-      : (allConversations.find(({ id }) => id === targetId) ??
-        items[0] ??
-        (chatLoading ? undefined : main));
+  const opening = targetId ? draftOpenings[targetId] : undefined;
+  const conversation: Conversation | undefined =
+    opening && targetId
+      ? { id: targetId, title: 'New chat', draft: true, lastMessageAt: null }
+      : main && main.id === targetId
+        ? main
+        : (allConversations.find(({ id }) => id === targetId) ??
+          items[0] ??
+          (chatLoading ? undefined : main));
   const scheduleId = navigation.current?.scheduleId;
   const location = agent && {
     agentId: agent.id,
     conversationId: conversation?.id ?? targetId,
+    paneKey:
+      navigation.current?.conversationId === conversation?.id
+        ? navigation.current?.paneKey
+        : undefined,
     view,
     scheduleId,
   };
-  const creationError = creation?.agentId === agent?.id ? creation?.error : undefined;
+  const paneKey = location?.paneKey;
 
   function toggleMainChat(agentId: string) {
     const next = new Set(hiddenMainChats);
@@ -452,7 +463,7 @@ function Workspace({
 
   function remember(target: Destination) {
     const { agentId, conversationId } = target;
-    if (!conversationId || target.view) return;
+    if (!conversationId || target.view || target.paneKey === conversationId) return;
     clearFinished(conversationId);
     setSelectedChats((current) => ({ ...current, [agentId]: conversationId }));
   }
@@ -472,22 +483,52 @@ function Workspace({
     remember(target);
   }
 
-  async function newChat(agentId: string, projectId?: string) {
-    const revision = navigationRevision.current;
+  function newChat(agentId: string, projectId?: string) {
+    if (creatingChat) return;
     const baseProjects =
       projectsByAgent[agentId] ??
       (agent?.id === agentId && projectsResource.result.status === 'ready'
         ? projectsResource.result.data
         : []);
-    setCreation({ agentId });
+    const existingDraft =
+      !opening &&
+      !view &&
+      conversation?.draft &&
+      !turns[conversation.id]?.busy &&
+      baseProjects.find(({ conversationIds }) => conversationIds.includes(conversation.id))?.id ===
+        projectId;
+    if (projectId) expandProject(projectId);
+    if (existingDraft) return;
+    const pendingId =
+      opening && !view && opening.projectId === projectId && targetId
+        ? targetId
+        : crypto.randomUUID();
+    visit({ agentId, conversationId: pendingId, paneKey: pendingId });
+    void openChat(agentId, pendingId, projectId, baseProjects);
+  }
+
+  async function openChat(
+    agentId: string,
+    pendingId: string,
+    projectId: string | undefined,
+    baseProjects: Project[],
+  ) {
+    const revision = navigationRevision.current;
+    setCreatingChat(true);
+    setDraftOpenings((current) => ({ ...current, [pendingId]: { projectId } }));
     try {
-      const item = await api.createConversation(agentId, projectId);
+      // The first user message may not have reached Letta yet, but its chat isn't a draft anymore.
+      const sendingDraftIds = Object.values(turns).flatMap((turn) =>
+        turn.agentId === agentId && turn.busy && turn.pendingConversation
+          ? [turn.pendingConversation.id]
+          : [],
+      );
+      const item = await api.createConversation(agentId, projectId, sendingDraftIds);
       setCreated((current) => ({
         ...current,
         [agentId]: [item, ...(current[agentId] ?? []).filter(({ id }) => id !== item.id)],
       }));
       if (projectId) {
-        expandProject(projectId);
         setProjectsByAgent((current) => ({
           ...current,
           [agentId]: (current[agentId] ?? baseProjects).map((project) => {
@@ -501,10 +542,27 @@ function Workspace({
           }),
         }));
       }
-      if (revision === navigationRevision.current) visit({ agentId, conversationId: item.id });
-      setCreation(undefined);
+      // Resolve the optimistic route even if the user navigated away in the meantime.
+      const resolve = (target: Destination): Destination =>
+        target.conversationId === pendingId ? { ...target, conversationId: item.id } : target;
+      setNavigation((current) => ({
+        current: current.current && resolve(current.current),
+        back: current.back.map(resolve),
+        forward: current.forward.map(resolve),
+      }));
+      setDraftOpenings((current) => {
+        const next = { ...current };
+        delete next[pendingId];
+        return next;
+      });
+      if (revision === navigationRevision.current) remember({ agentId, conversationId: item.id });
     } catch (error) {
-      setCreation({ agentId, error: describeError(error) });
+      setDraftOpenings((current) => ({
+        ...current,
+        [pendingId]: { projectId, error: describeError(error) },
+      }));
+    } finally {
+      setCreatingChat(false);
     }
   }
 
@@ -706,11 +764,11 @@ function Workspace({
                 type="button"
                 className="new-chat"
                 aria-label="New Chat"
-                aria-busy={Boolean(creation && !creation.error)}
                 title="New Chat"
-                disabled={!agent || Boolean(creation && !creation.error)}
+                aria-busy={creatingChat}
+                disabled={!agent || creatingChat}
                 onClick={() => {
-                  if (agent) void newChat(agent.id);
+                  if (agent) newChat(agent.id);
                 }}
               >
                 <span className="compose-symbol" aria-hidden="true" />
@@ -765,11 +823,6 @@ function Workspace({
                   {photoNotice.message}
                 </p>
               )}
-              {creationError && (
-                <p className="inline-error" role="alert">
-                  {creationError}
-                </p>
-              )}
               {conversationError && conversationError.agentId === agent?.id && (
                 <p className="inline-error" role="alert">
                   {conversationError.message}
@@ -801,7 +854,7 @@ function Workspace({
                       : undefined
                   }
                   canCreateProject={Boolean(agent)}
-                  creatingProjectChat={Boolean(creation && !creation.error)}
+                  creatingProjectChat={creatingChat}
                   onOpenProjectsMenu={(target) => setProjectsMenu(target)}
                   onCreateProject={() => setProjectDialogOpen(true)}
                   onToggleProject={toggleProject}
@@ -809,7 +862,7 @@ function Workspace({
                     if (agent) setProjectMenu({ agentId: agent.id, projectId, target });
                   }}
                   onNewProjectChat={(projectId) => {
-                    if (agent) void newChat(agent.id, projectId);
+                    if (agent) newChat(agent.id, projectId);
                   }}
                 >
                   {agent && conversations.result.status === 'error' && (
@@ -842,9 +895,16 @@ function Workspace({
         )}
         {agent && conversation ? (
           <ChatPane
-            key={`chat:${conversation.id}`}
+            key={`chat:${paneKey ?? conversation.id}`}
             agent={agent}
             conversation={conversation}
+            preparing={Boolean(opening)}
+            preparationError={opening?.error}
+            onRetryPreparation={
+              opening?.error && !creatingChat
+                ? () => newChat(agent.id, opening.projectId)
+                : undefined
+            }
             acceptFileDrop={!settingsOpen && !view}
             listMessages={api.listMessages}
             listModels={settingsOpen ? undefined : api.listModels}
