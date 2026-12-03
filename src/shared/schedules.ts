@@ -19,6 +19,8 @@ export interface AgentSchedule extends ScheduleInput {
 
 export type ScheduleAction = 'run' | 'pause' | 'resume';
 
+export type ScheduleChange = { action: ScheduleAction; scheduledFor?: string };
+
 export const schedulePresets = [
   { cron: '*/15 * * * *', label: 'Every 15 minutes' },
   { cron: '0 * * * *', label: 'Every hour' },

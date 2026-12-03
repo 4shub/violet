@@ -32,7 +32,6 @@ export function ModelPicker({
   const { result: catalog, refresh } = useResource(
     loadModels,
     listModels ? 'available' : undefined,
-    undefined,
     { keepReady: true },
   );
   const models = catalog.status === 'ready' ? catalog.data : [];

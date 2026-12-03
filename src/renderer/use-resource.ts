@@ -11,8 +11,7 @@ export function describeError(error: unknown) {
 export function useResource<T>(
   load: (key: string) => Promise<T>,
   key: string | undefined,
-  pollMs?: number,
-  { keepReady = false } = {},
+  { pollMs, keepReady = false }: { pollMs?: number; keepReady?: boolean } = {},
 ) {
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState<{ key: string; revision: number; result: Resource<T> }>();

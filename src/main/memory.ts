@@ -75,7 +75,9 @@ export async function listCloudMemory(apiKey: string, agentId: string): Promise<
   const result = await cloudJson<{
     memfs_enabled: boolean;
     entries: Parameters<typeof memoryFile>[0][];
-  }>(apiKey, `${path}?include_content=true&include_references=false`, 'load memory files');
+  }>(apiKey, `${path}?include_content=true&include_references=false`, {
+    label: 'load memory files',
+  });
   return { enabled: result.memfs_enabled, files: result.entries.map(memoryFile) };
 }
 
@@ -84,10 +86,8 @@ export async function listCloudMemoryHistory(
   agentId: string,
 ): Promise<MemoryCommit[]> {
   const path = `/v1/agents/${encodeURIComponent(agentId)}/memory-files/history?limit=50`;
-  const result = await cloudJson<{ commits: MemoryHistoryEntry[] }>(
-    apiKey,
-    path,
-    'load memory history',
-  );
+  const result = await cloudJson<{ commits: MemoryHistoryEntry[] }>(apiKey, path, {
+    label: 'load memory history',
+  });
   return result.commits.map(memoryCommit);
 }

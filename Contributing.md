@@ -13,6 +13,7 @@ Violet starts a bundled Letta Code App Server and uses the same local agent stor
 
 ## Verify changes
 
+- Functions can declare up to three parameters. Group related inputs into a named options object when you need more.
 - Run `npm run check` for formatting, lint, type checking, and unit tests.
 - Run `npm run storybook` to preview UI changes with sample data. Use the theme playground to check light and dark appearances and share a theme hash.
 - Run `npm run package` followed by `npm run test:e2e` to test the packaged desktop app against an isolated local Letta store.
