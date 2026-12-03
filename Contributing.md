@@ -17,7 +17,9 @@ Violet starts a bundled Letta Code App Server and uses the same local agent stor
 - Run `npm run storybook` to preview UI changes with sample data. Use the theme playground to check light and dark appearances and share a theme hash.
 - Run `npm run package` followed by `npm run test:e2e` to test the packaged desktop app against an isolated local Letta store.
 
-Open a pull request with a short summary and the checks you ran. Include a screenshot for visible UI changes. For a bug report, include your operating system version, steps to reproduce, and what you expected to happen. Remove API keys and private conversation data from screenshots and logs.
+Open a pull request with a short summary and the checks you ran. Include a short video demo for any new or changed user interaction, showing the action and the resulting behavior. For visual-only changes, include screenshots instead.
+
+For a bug report, include your operating system version, steps to reproduce, and what you expected to happen. Remove API keys and private conversation data from screenshots, recordings, and logs.
 
 For transcript bugs, right-click the affected conversation (or Main Chat) in the sidebar and choose **Save conversation debug dump…**. The JSON compares the latest saved history page (up to 100 messages), SDK transcript rows, and the messages Violet passes to the renderer. It includes reasons for hidden rows. Embedded image payloads are omitted, but messages and tool output can contain private information. Review the file before sharing it.
 
