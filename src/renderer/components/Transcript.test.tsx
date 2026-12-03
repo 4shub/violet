@@ -78,7 +78,10 @@ describe('ActivityGroup', () => {
       />,
     );
 
-    expect(html).toContain('<summary>Worked for 12 seconds</summary>');
+    expect(html).toContain('open=""');
+    expect(html).toContain(
+      '<summary><span class="activity-ring" aria-hidden="true"></span>Worked for 12 seconds</summary>',
+    );
     expect(html.indexOf('First check the file.')).toBeLessThan(html.indexOf('Read'));
     expect(html.indexOf('Read')).toBeLessThan(html.indexOf('Now search the notes.'));
   });
@@ -98,7 +101,10 @@ describe('ActivityGroup', () => {
       />,
     );
 
-    expect(html).toContain('<summary>Thought for 3 seconds</summary>');
+    expect(html).not.toContain('open=""');
+    expect(html).toContain(
+      '<summary><span class="activity-ring" aria-hidden="true"></span>Thought for 3 seconds</summary>',
+    );
   });
 
   it('does not leak a much later message timestamp onto an earlier saved reasoning entry', () => {
@@ -125,7 +131,7 @@ describe('ActivityGroup', () => {
       />,
     );
 
-    expect(html).toContain('<summary>Worked for 5 seconds</summary>');
+    expect(html).toContain('Worked for 5 seconds</summary>');
   });
 
   it('shows live tool labels and Thinking while active', () => {

@@ -2315,28 +2315,73 @@ ul {
   color: var(--color-muted);
   font-size: var(--font-size-detail);
 }
+.message-activity > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+}
+.message-activity > summary::-webkit-details-marker {
+  display: none;
+}
+.activity-ring {
+  position: relative;
+  align-self: start;
+  flex: none;
+  inline-size: var(--activity-ring-size);
+  block-size: var(--activity-ring-size);
+  margin-block-start: calc((1lh - var(--activity-ring-size)) / 2);
+  box-sizing: border-box;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+.message-activity[open] > summary > .activity-ring {
+  border-width: calc(var(--activity-ring-size) / 2);
+}
 span.activity-shimmer {
   display: inline-block;
 }
 .activity-shimmer:has(.activity-command) {
-  max-inline-size: calc(100% - 1.5em);
+  min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   vertical-align: bottom;
   white-space: pre;
 }
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .activity-ring {
+    transition: border-width var(--activity-ring-fill-duration) ease-out;
+  }
+  .message-activity:not([open]) > summary:has(.activity-shimmer) > .activity-ring::after {
+    position: absolute;
+    inset: 0;
+    border: 1px solid currentColor;
+    border-radius: inherit;
+    content: '';
+    animation: activity-ring-pulse var(--thinking-shimmer-duration) ease-out infinite;
+  }
   .activity-shimmer {
     color: transparent;
     background-image: linear-gradient(
       90deg,
-      var(--color-shimmer-base) 42%,
-      var(--color-text) 47% 53%,
-      var(--color-shimmer-base) 58%
+      var(--color-shimmer-base) 45%,
+      var(--color-text) 48% 52%,
+      var(--color-shimmer-base) 55%
     );
     background-size: 240% 100%;
     background-clip: text;
     animation: thinking-shimmer var(--thinking-shimmer-duration) linear infinite;
+  }
+}
+@keyframes activity-ring-pulse {
+  from {
+    transform: scale(1);
+    opacity: 1;
+  }
+  70%,
+  to {
+    transform: scale(0.15);
+    opacity: 0;
   }
 }
 @keyframes thinking-shimmer {

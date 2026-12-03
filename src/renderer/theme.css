@@ -82,6 +82,8 @@
   --composer-input-max-height: 160px;
   --subscription-meter-size: 16px;
   --thinking-shimmer-duration: 1.5s;
+  --activity-ring-size: 10px;
+  --activity-ring-fill-duration: 240ms;
   --provider-tile-height: 70px;
   --provider-tile-gap: 6px;
   --provider-grid-height: calc(3 * var(--provider-tile-height) + 2 * var(--provider-tile-gap));

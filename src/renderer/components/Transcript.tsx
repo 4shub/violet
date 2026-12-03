@@ -27,12 +27,14 @@ function ActivityDisclosure({
   expanded,
   onToggle,
   label,
+  marker,
   children,
 }: {
   className: string;
   expanded: boolean;
   onToggle: (open: boolean) => void;
   label: ReactNode;
+  marker?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -43,6 +45,7 @@ function ActivityDisclosure({
           onToggle(!expanded);
         }}
       >
+        {marker}
         {label}
       </summary>
       <div className="message-activity-body">{children}</div>
@@ -371,6 +374,7 @@ export function ActivityGroup({
       className="message-activity"
       expanded={expanded.has(id)}
       onToggle={(open) => onToggle(id, open)}
+      marker={<span className="activity-ring" aria-hidden="true" />}
       label={active ? <span className="activity-shimmer">{label}</span> : label}
     >
       {group.map((entry) =>
