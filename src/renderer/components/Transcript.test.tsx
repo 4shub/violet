@@ -4,6 +4,20 @@ import type { Message } from '../../shared/chat';
 import { ActivityGroup, ChatMessage, groupMessages, type MessageGroup } from './Transcript';
 
 describe('groupMessages', () => {
+  it('groups adjacent notifications without crossing chat or activity rows', () => {
+    const notification = (id: string): Message => ({ id, role: 'notification', summary: 'Update' });
+    expect(
+      groupMessages([
+        notification('n1'),
+        notification('n2'),
+        { id: 'u1', role: 'user', text: 'Hello' },
+        notification('n3'),
+        { id: 'r1', role: 'reasoning', text: 'Thinking' },
+        notification('n4'),
+      ]).map((group) => group.map(({ id }) => id)),
+    ).toEqual([['n1', 'n2'], ['u1'], ['n3'], ['r1'], ['n4']]);
+  });
+
   it('merges interleaved thinking and tool calls into one activity group', () => {
     const messages: Message[] = [
       { id: 'u1', role: 'user', text: 'Check the repo' },

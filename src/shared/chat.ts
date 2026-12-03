@@ -216,6 +216,13 @@ export type Message = MessageTiming &
       }
     | {
         id: string;
+        role: 'notification';
+        summary: string;
+        source?: string;
+        detail?: string;
+      }
+    | {
+        id: string;
         role: 'question';
         request: AskUserQuestionReceipt;
         response?: AskUserQuestionResponse;

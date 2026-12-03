@@ -1062,13 +1062,28 @@ export function registerChatIpc(
                 accumulator.reset();
                 lastRows = undefined;
                 const userMessage = delta.message;
+                const replacement =
+                  'text' in userMessage && userMessage.text.includes('<task-notification>')
+                    ? transcript(
+                        [
+                          {
+                            kind: 'user',
+                            key: userMessage.id,
+                            uuid: userMessage.id,
+                            text: userMessage.text,
+                          },
+                        ],
+                        () => ({ startedAt: userMessage.startedAt }),
+                        new Map([[userMessage.id, userMessage.images]]),
+                      )
+                    : [userMessage];
                 // Output can arrive before the user echo. If we've already
                 // shown a queue fallback, replace it in place rather than append.
                 committedMessages = committedMessages.some(({ id }) => id === userMessage.id)
-                  ? committedMessages.map((message) =>
-                      message.id === userMessage.id ? userMessage : message,
+                  ? committedMessages.flatMap((message) =>
+                      message.id === userMessage.id ? replacement : [message],
                     )
-                  : [...committedMessages, userMessage];
+                  : [...committedMessages, ...replacement];
                 messages = committedMessages;
                 publish(true);
                 continue;

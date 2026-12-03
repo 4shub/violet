@@ -21,8 +21,14 @@ const fencedCode =
 
 export interface SanitizedUserText {
   text: string;
+  notifications: Omit<Extract<Message, { role: 'notification' }>, 'id'>[];
   strippedTaskNotification: boolean;
   strippedSystemContext: boolean;
+}
+
+function notificationField(xml: string, field: 'summary' | 'task-id' | 'result') {
+  const value = new RegExp(`<${field}>([\\s\\S]*?)</${field}>`).exec(xml)?.[1]?.trim();
+  return value?.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
 }
 
 export function sanitizeUserText(
@@ -31,6 +37,7 @@ export function sanitizeUserText(
 ): SanitizedUserText {
   let strippedTaskNotification = false;
   let strippedSystemContext = false;
+  const notifications: SanitizedUserText['notifications'] = [];
 
   const withoutContext = raw.replace(harnessContextBlock, () => {
     strippedSystemContext = true;
@@ -42,10 +49,19 @@ export function sanitizeUserText(
   const stripNotifications = (text: string) =>
     text.replace(taskNotificationBlock, (notification) => {
       strippedTaskNotification = true;
-      if (responses) {
-        for (const response of parseAskUserQuestionNotif(notification)) {
-          responses.set(response.toolCallId, response);
-        }
+      const answers = parseAskUserQuestionNotif(notification);
+      for (const response of answers) responses?.set(response.toolCallId, response);
+      if (!answers.length) {
+        const summary = notificationField(notification, 'summary');
+        const id = notificationField(notification, 'task-id');
+        const monitor = id?.startsWith('monitor-');
+        const detail = notificationField(notification, 'result');
+        notifications.push({
+          role: 'notification',
+          summary: summary || 'Background task update',
+          ...(monitor ? { source: 'Monitor' } : {}),
+          ...(detail ? { detail: detail.replace(/^<event>([\s\S]*)<\/event>$/, '$1') } : {}),
+        });
       }
       return '';
     });
@@ -61,7 +77,7 @@ export function sanitizeUserText(
       ? parts.join('').replace(/^(?:[ \t]*\r?\n)+|(?:\r?\n[ \t]*)+$/g, '')
       : raw;
 
-  return { text, strippedTaskNotification, strippedSystemContext };
+  return { text, notifications, strippedTaskNotification, strippedSystemContext };
 }
 
 export interface TranscriptResult {
@@ -105,16 +121,25 @@ export function buildTranscript(
     }
 
     let text = row.text;
+    const notifications: Message[] = [];
     let reason: HiddenTranscriptRow['reason'] = 'empty';
     if (row.kind === 'user') {
       const sanitized = sanitizeUserText(row.text, responses);
       text = sanitized.text;
+      notifications.push(
+        ...sanitized.notifications.map((notification, index) => ({
+          ...timing(row),
+          ...notification,
+          id: `${row.key}:notification:${index}`,
+        })),
+      );
       if (sanitized.strippedTaskNotification) reason = 'task-notification';
       else if (sanitized.strippedSystemContext) reason = 'system-context';
     }
 
     const images = row.kind === 'user' && row.uuid ? imagesById?.get(row.uuid) : undefined;
     if (!text.trim() && !images?.length) {
+      if (notifications.length) return notifications;
       hiddenRows.push({
         key: row.key,
         kind: row.kind,
@@ -125,7 +150,10 @@ export function buildTranscript(
       return [];
     }
 
-    return [{ id: row.key, ...timing(row), role: row.kind, text, ...(images ? { images } : {}) }];
+    return [
+      ...notifications,
+      { id: row.key, ...timing(row), role: row.kind, text, ...(images ? { images } : {}) },
+    ];
   });
 
   return {

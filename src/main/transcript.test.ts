@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { buildConversationDebugDump, buildTranscript, transcript } from './transcript';
 
 describe('transcript', () => {
-  it('omits monitor and background task-notification user rows instead of leaving empty bubbles', () => {
+  it('maps monitor updates to notifications instead of user rows', () => {
     const rows: TranscriptRow[] = [
       {
         kind: 'assistant',
@@ -56,15 +56,26 @@ describe('transcript', () => {
     expect(result.messages).toEqual([
       { id: 'assistant:1', role: 'assistant', text: 'Windows passed. Monitoring macOS rerun.' },
       {
+        id: 'user:1:notification:0',
+        role: 'notification',
+        source: 'Monitor',
+        summary: 'Monitor event: {"status":"in_progress"}',
+        detail: '{"status":"in_progress"}',
+      },
+      {
+        id: 'user:2:notification:0',
+        role: 'notification',
+        source: 'Monitor',
+        summary: 'Monitor stream ended',
+        detail: 'Exit code: 0',
+      },
+      {
         id: 'assistant:2',
         role: 'assistant',
         text: 'Post-merge CI passed on all three platforms.',
       },
     ]);
-    expect(result.hiddenRows).toEqual([
-      expect.objectContaining({ key: 'user:1', kind: 'user', reason: 'task-notification' }),
-      expect.objectContaining({ key: 'user:2', kind: 'user', reason: 'task-notification' }),
-    ]);
+    expect(result.hiddenRows).toEqual([]);
   });
 
   it('still pairs AskUserQuestion responses while hiding the task-notification user row', () => {
@@ -142,6 +153,7 @@ describe('transcript', () => {
     const result = buildTranscript(rows, () => undefined);
     expect(result.messages).toEqual([
       { id: 'user:1', role: 'user', text: 'Hello there' },
+      { id: 'user:3:notification:0', role: 'notification', summary: 'Done' },
       { id: 'user:3', role: 'user', text: 'Can you check the logs?' },
       { id: 'user:4', role: 'user', text: rows[3] && 'text' in rows[3] ? rows[3].text : '' },
     ]);

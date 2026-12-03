@@ -987,6 +987,8 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
     await main.click();
     await expect(window.getByText('This message belongs to Main Chat.')).toBeVisible();
     await expect(window.locator('.message-user')).toHaveCount(0);
+    await window.getByText('Notification from Monitor', { exact: true }).click();
+    await expect(window.getByText('Monitor event', { exact: true })).toBeVisible();
     await main.press('Shift+F10');
     await contextMenu.choose('Save conversation debug dump…');
     await expect
@@ -997,8 +999,10 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
       )
       .toMatchObject({
         environment: 'cloud',
-        counts: { rawMessages: 2, renderedMessages: 1, hiddenRows: 1 },
-        hiddenRows: [{ uuid: 'main-chat-monitor', reason: 'task-notification' }],
+        counts: { rawMessages: 2, renderedMessages: 2, hiddenRows: 0 },
+        renderedMessages: expect.arrayContaining([
+          expect.objectContaining({ role: 'notification', summary: 'Monitor event' }),
+        ]),
       });
     await composer.fill('Send to Main Chat');
     await pinnedHistory.click();
