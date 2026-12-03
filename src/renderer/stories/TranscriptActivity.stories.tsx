@@ -35,15 +35,15 @@ const messagesByState = {
 function Preview({
   state,
   appearance,
-  shimmerDuration,
+  cycleScale,
 }: {
   state: keyof typeof messagesByState;
   appearance: 'system' | Appearance;
-  shimmerDuration: number;
+  cycleScale: number;
 }) {
   const tokens = {
     ...(appearance === 'system' ? {} : palettes[appearance]),
-    '--thinking-shimmer-duration': `${shimmerDuration}s`,
+    '--activity-cycle-scale': cycleScale,
   };
 
   return (
@@ -76,9 +76,9 @@ const meta = {
   argTypes: {
     state: { control: 'select', options: Object.keys(messagesByState) },
     appearance: { control: 'select', options: ['system', 'light', 'dark'] },
-    shimmerDuration: { control: { type: 'range', min: 0.5, max: 4, step: 0.1 } },
+    cycleScale: { control: { type: 'range', min: 0.5, max: 2, step: 0.1 } },
   },
-  args: { state: 'Thinking', appearance: 'system', shimmerDuration: 1.5 },
+  args: { state: 'Thinking', appearance: 'system', cycleScale: 1 },
 } satisfies Meta<typeof Preview>;
 export default meta;
 

@@ -2310,6 +2310,7 @@ ul {
   font-weight: var(--font-weight-semibold);
 }
 .message-activity {
+  --activity-cycle-duration: calc(var(--activity-thinking-duration) * var(--activity-cycle-scale));
   min-width: 0;
   margin-inline-start: calc(var(--avatar-size-small) + 10px);
   color: var(--color-muted);
@@ -2323,6 +2324,9 @@ ul {
 }
 .message-activity > summary::-webkit-details-marker {
   display: none;
+}
+.message-activity > summary:has(> .activity-ring-working) {
+  --activity-cycle-duration: calc(var(--activity-working-duration) * var(--activity-cycle-scale));
 }
 .activity-ring {
   position: relative;
@@ -2352,16 +2356,16 @@ span.activity-shimmer {
   .activity-ring {
     transition: border-width var(--activity-ring-fill-duration) ease-out;
   }
-  .message-activity:not([open]) > summary:has(.activity-shimmer) > .activity-ring::after {
+  .message-activity > summary:has(> .activity-shimmer) > .activity-ring::after {
     position: absolute;
     inset: 0;
     border: 1px solid currentColor;
     border-radius: inherit;
     content: '';
-    animation: activity-ring-pulse var(--activity-ring-thinking-duration) ease-out infinite;
+    animation: activity-ring-pulse var(--activity-cycle-duration) ease-out infinite;
   }
-  .message-activity:not([open]) > summary:has(.activity-shimmer) > .activity-ring-working::after {
-    animation-duration: var(--activity-ring-working-duration);
+  .message-activity[open] > summary > .activity-ring::after {
+    visibility: hidden;
   }
   .activity-shimmer {
     color: transparent;
@@ -2371,9 +2375,13 @@ span.activity-shimmer {
       var(--color-text) 48% 52%,
       var(--color-shimmer-base) 55%
     );
-    background-size: 240% 100%;
+    background-size: 220% 100%;
     background-clip: text;
-    animation: thinking-shimmer var(--thinking-shimmer-duration) linear infinite;
+    animation: thinking-shimmer var(--activity-cycle-duration) linear infinite backwards;
+  }
+  .message-activity > summary > .activity-shimmer {
+    /* Start the sweep at the 70% keyframe where the inward pulse reaches the center. */
+    animation-delay: calc(var(--activity-cycle-duration) * 0.7);
   }
 }
 @keyframes activity-ring-pulse {
@@ -2383,7 +2391,7 @@ span.activity-shimmer {
   }
   70%,
   to {
-    transform: scale(0.15);
+    transform: scale(0);
     opacity: 0;
   }
 }
