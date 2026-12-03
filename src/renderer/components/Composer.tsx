@@ -174,6 +174,7 @@ export function Composer({
   getSubscriptionUsage,
   listModels,
   conversationId,
+  draftKey,
   acceptFileDrop,
   cloud,
   computer,
@@ -190,6 +191,7 @@ export function Composer({
   getSubscriptionUsage: ChatApi['getSubscriptionUsage'];
   listModels?: ChatApi['listModels'];
   conversationId: string;
+  draftKey: string;
   acceptFileDrop: boolean;
   cloud: boolean;
   computer: ChatComputer['kind'];
@@ -201,7 +203,13 @@ export function Composer({
   onQueue?: (input: ChatInput) => boolean;
   onStop: () => void;
 }) {
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState(() => {
+    try {
+      return window.sessionStorage.getItem(draftKey) ?? '';
+    } catch {
+      return '';
+    }
+  });
   const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
   const [composerError, setComposerError] = useState('');
   const [reading, setReading] = useState(false);
@@ -224,6 +232,16 @@ export function Composer({
     hasContent;
   const canSend = !busy && canSubmit;
   const canQueue = busy && Boolean(onQueue) && canSubmit;
+
+  function updateDraft(text: string) {
+    setDraft(text);
+    try {
+      if (text) window.sessionStorage.setItem(draftKey, text);
+      else window.sessionStorage.removeItem(draftKey);
+    } catch {
+      // Storage can be unavailable; keep the composer usable without persistence.
+    }
+  }
 
   async function addFiles(selected: File[]) {
     if (!selected.length || disabled || readingFiles.current) return;
@@ -280,7 +298,7 @@ export function Composer({
     };
     const accepted = busy ? Boolean(onQueue?.(input)) : onSend(input);
     if (accepted) {
-      setDraft('');
+      updateDraft('');
       setAttachments([]);
       setComposerError('');
     }
@@ -322,7 +340,7 @@ export function Composer({
         aria-label={`Message ${agentName}`}
         placeholder={`Message ${agentName}…`}
         value={draft}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => updateDraft(event.target.value)}
         maxLength={32_000}
         rows={1}
         disabled={disabled}

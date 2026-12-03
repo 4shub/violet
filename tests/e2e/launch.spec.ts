@@ -940,18 +940,31 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
     expect((await historyHeading.boundingBox())!.y).toBeCloseTo(headingBox!.y);
     const pinnedHistory = pinnedChats.getByRole('button', { name: 'Cloud history', exact: true });
     const main = window.getByRole('button', { name: 'Main Chat', exact: true });
+    const composer = window.getByRole('textbox', { name: 'Message Cloud Juniper' });
+    const sendMessage = window.getByRole('button', { name: 'Send message' });
     await expect(main.locator('time')).toHaveAttribute('datetime', '2026-01-01T00:00:00Z');
     await main.click();
     await expect(window.getByText('This message belongs to Main Chat.')).toBeVisible();
+    await composer.fill('Send to Main Chat');
+    await pinnedHistory.click();
+    await expect(composer).toHaveValue('');
+    await composer.fill('History draft\nSecond line');
+    await main.click();
+    await expect(composer).toHaveValue('Send to Main Chat');
     await window.getByRole('button', { name: 'Execution environment: This device' }).click();
     await window
       .getByRole('group', { name: 'Execution environments' })
       .getByRole('button', { name: 'Cloud', exact: true })
       .click();
-    await window.getByRole('textbox', { name: 'Message Cloud Juniper' }).fill('Send to Main Chat');
-    await window.getByRole('button', { name: 'Send message' }).click();
+    await sendMessage.click();
     await expect(window.getByText('Reply from Cloud Main Chat.')).toBeVisible();
     await pinnedHistory.click();
+    await expect(composer).toHaveValue('History draft\nSecond line');
+    await main.click();
+    await expect(composer).toHaveValue('');
+    await pinnedHistory.click();
+    await expect(composer).toHaveValue('History draft\nSecond line');
+    await composer.clear();
     await expect(window.getByText('This message belongs to Main Chat.')).toHaveCount(0);
     await pinnedHistory.hover();
     await window.getByRole('button', { name: 'Unpin Cloud history', exact: true }).click();
@@ -994,8 +1007,6 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
       'violet-cloud-fixture-key',
     );
 
-    const composer = window.getByRole('textbox', { name: 'Message Cloud Juniper' });
-    const sendMessage = window.getByRole('button', { name: 'Send message' });
     const executionEnvironments = window.getByRole('group', { name: 'Execution environments' });
     const thisDevice = window.getByRole('button', { name: 'Execution environment: This device' });
     await expect(thisDevice).toBeVisible();

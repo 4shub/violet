@@ -39,6 +39,7 @@ export function ChatPaneSkeleton({ label }: { label: string }) {
 export function ChatPane({
   agent,
   conversation,
+  preferenceScope,
   acceptFileDrop,
   listMessages,
   listModels,
@@ -53,6 +54,7 @@ export function ChatPane({
 }: {
   agent: Agent;
   conversation: Conversation;
+  preferenceScope: string;
   acceptFileDrop: boolean;
   listMessages: ChatApi['listMessages'];
   listModels?: ChatApi['listModels'];
@@ -140,6 +142,7 @@ export function ChatPane({
           getSubscriptionUsage={getSubscriptionUsage}
           listModels={listModels}
           conversationId={conversation.id}
+          draftKey={`violet:chat-draft:${JSON.stringify([preferenceScope, conversation.id])}`}
           acceptFileDrop={acceptFileDrop}
           cloud={cloud}
           computer={computer}
