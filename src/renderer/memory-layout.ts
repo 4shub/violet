@@ -18,7 +18,10 @@ export function memoryTiles(files: MemoryFile[]): Tile[] {
     .sort((a, b) => b.weight - a.weight || a.file.path.localeCompare(b.file.path));
   const tiles: Tile[] = [];
 
-  function split(start: number, end: number, total: number, bounds: Bounds) {
+  function split(
+    { start, end, total }: { start: number; end: number; total: number },
+    bounds: Bounds,
+  ) {
     const first = weighted[start];
     if (!first) return;
     if (end - start === 1) {
@@ -36,11 +39,13 @@ export function memoryTiles(files: MemoryFile[]): Tile[] {
     }
 
     const ratio = leftTotal / total;
+    const firstHalf = { start, end: middle, total: leftTotal };
+    const secondHalf = { start: middle, end, total: total - leftTotal };
     const { x, y, width, height } = bounds;
     if (width >= height) {
       const leftWidth = width * ratio;
-      split(start, middle, leftTotal, { x, y, width: leftWidth, height });
-      split(middle, end, total - leftTotal, {
+      split(firstHalf, { x, y, width: leftWidth, height });
+      split(secondHalf, {
         x: x + leftWidth,
         y,
         width: width - leftWidth,
@@ -48,8 +53,8 @@ export function memoryTiles(files: MemoryFile[]): Tile[] {
       });
     } else {
       const topHeight = height * ratio;
-      split(start, middle, leftTotal, { x, y, width, height: topHeight });
-      split(middle, end, total - leftTotal, {
+      split(firstHalf, { x, y, width, height: topHeight });
+      split(secondHalf, {
         x,
         y: y + topHeight,
         width,
@@ -61,9 +66,11 @@ export function memoryTiles(files: MemoryFile[]): Tile[] {
   if (weighted.length) {
     // Work at the map's aspect ratio, then normalize for percentage positioning.
     split(
-      0,
-      weighted.length,
-      weighted.reduce((total, item) => total + item.weight, 0),
+      {
+        start: 0,
+        end: weighted.length,
+        total: weighted.reduce((total, item) => total + item.weight, 0),
+      },
       {
         x: 0,
         y: 0,

@@ -415,7 +415,7 @@ export function createDemoChat(scenario: Scenario): ChatApi {
       if (index >= 0) scheduleStore.splice(index, 1);
       return Promise.resolve();
     },
-    changeSchedule: (agentId, id, action, scheduledFor) => {
+    changeSchedule: (agentId, id, { action, scheduledFor }) => {
       const index = scheduleStore.findIndex((item) => item.agentId === agentId && item.id === id);
       const schedule = scheduleStore[index];
       if (!schedule) return Promise.reject(new Error('Schedule not found.'));

@@ -1,4 +1,4 @@
-import type { AgentSchedule, ScheduleAction, ScheduleInput } from './schedules';
+import type { AgentSchedule, ScheduleChange, ScheduleInput } from './schedules';
 import type { MemoryCommit, MemoryIndex } from './memory';
 import type { NewProject, Project } from './projects';
 import type {
@@ -256,12 +256,7 @@ export interface ChatApi {
     scheduleId?: string,
   ) => Promise<AgentSchedule>;
   deleteSchedule: (agentId: string, scheduleId: string) => Promise<void>;
-  changeSchedule: (
-    agentId: string,
-    scheduleId: string,
-    action: ScheduleAction,
-    scheduledFor?: string,
-  ) => Promise<void>;
+  changeSchedule: (agentId: string, scheduleId: string, change: ScheduleChange) => Promise<void>;
   listMessages: (conversationId: string) => Promise<Message[]>;
   listModels: () => Promise<ChatModel[]>;
   getSubscriptionUsage: (providerName: string) => Promise<SubscriptionWindow[]>;

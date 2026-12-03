@@ -4,6 +4,8 @@ import { cronNext, type AgentSchedule, type ScheduleAction } from '../shared/sch
 
 type Task = Extract<WsProtocolMessage, { type: 'cron_list_response' }>['tasks'][number];
 
+export type ScheduleUpdate = { id: string; action: ScheduleAction; scheduledFor: unknown };
+
 function summary(task: Task): AgentSchedule {
   return {
     id: task.id,
@@ -93,11 +95,10 @@ export async function listSchedules(client: AppServerClient, agentId: string) {
 export async function saveSchedule(
   client: AppServerClient,
   agentId: string,
-  raw: unknown,
-  id?: string,
+  { input, id }: { input: unknown; id?: string },
 ) {
   const existing = id ? await requireTask(client, agentId, id) : undefined;
-  const fields = readScheduleFields(raw, existing);
+  const fields = readScheduleFields(input, existing);
   const result = existing
     ? await client.request(
         'cron_update',
@@ -133,9 +134,7 @@ export async function deleteSchedule(client: AppServerClient, agentId: string, i
 export async function changeSchedule(
   client: AppServerClient,
   agentId: string,
-  id: string,
-  action: ScheduleAction,
-  scheduledFor: unknown,
+  { id, action, scheduledFor }: ScheduleUpdate,
 ) {
   await requireTask(client, agentId, id);
   const task = { task_id: id };

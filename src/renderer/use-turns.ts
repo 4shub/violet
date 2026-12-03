@@ -68,15 +68,14 @@ export function useTurns(api: ChatApi) {
     }
     if (!pending?.length) deferredSends.current.delete(id);
     const conversation = updatedConversation ?? next.conversation;
-    send(next.agentId, conversation, next.input, fallbackMessages);
+    send(next.agentId, conversation, { input: next.input, messages: fallbackMessages });
     return true;
   }
 
   function send(
     agentId: string,
     conversation: Conversation,
-    input: ChatInput,
-    messages: Message[],
+    { input, messages }: { input: ChatInput; messages: Message[] },
   ) {
     const { id } = conversation;
     if (running.current.has(id)) return false;
@@ -134,11 +133,10 @@ export function useTurns(api: ChatApi) {
   function queue(
     agentId: string,
     conversation: Conversation,
-    input: ChatInput,
-    messages: Message[],
+    { input, messages }: { input: ChatInput; messages: Message[] },
   ) {
     const { id } = conversation;
-    if (!running.current.has(id)) return send(agentId, conversation, input, messages);
+    if (!running.current.has(id)) return send(agentId, conversation, { input, messages });
 
     const itemId = crypto.randomUUID();
     const preview = queuedMessagePreview(input) || 'Queued message';
@@ -185,7 +183,10 @@ export function useTurns(api: ChatApi) {
           };
         });
         if (!running.current.has(id)) {
-          send(agentId, conversation, input, latestMessages.current.get(id) ?? messages);
+          send(agentId, conversation, {
+            input,
+            messages: latestMessages.current.get(id) ?? messages,
+          });
           return;
         }
         const pending = deferredSends.current.get(id) ?? [];

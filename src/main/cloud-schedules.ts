@@ -1,6 +1,6 @@
-import type { AgentSchedule, ScheduleAction } from '../shared/schedules';
+import type { AgentSchedule } from '../shared/schedules';
 import { cloudJson } from './cloud-runtime';
-import { readScheduleFields } from './schedules';
+import { readScheduleFields, type ScheduleUpdate } from './schedules';
 
 type CloudTiming =
   { type: 'recurring'; cron_expression: string } | { type?: 'one-time'; scheduled_at: number };
@@ -59,7 +59,7 @@ export async function listCloudSchedules(apiKey: string, agentId: string) {
     const page = await cloudJson<{ scheduled_messages: CloudSchedule[]; has_next_page: boolean }>(
       apiKey,
       `${endpoint(agentId)}?${query}`,
-      'load schedules',
+      { label: 'load schedules' },
     );
     items.push(...page.scheduled_messages.map(summary));
     if (!page.has_next_page) return items;
@@ -73,11 +73,14 @@ export async function listCloudSchedules(apiKey: string, agentId: string) {
 export async function saveCloudSchedule(
   apiKey: string,
   agentId: string,
-  input: unknown,
-  id?: string,
+  { input, id }: { input: unknown; id?: string },
 ) {
   const existing = id
-    ? summary(await cloudJson<CloudSchedule>(apiKey, endpoint(agentId, id), 'load the schedule'))
+    ? summary(
+        await cloudJson<CloudSchedule>(apiKey, endpoint(agentId, id), {
+          label: 'load the schedule',
+        }),
+      )
     : undefined;
   const fields = readScheduleFields(
     input,
@@ -103,39 +106,44 @@ export async function saveCloudSchedule(
     }),
     ...(timingChanged && { schedule }),
   };
-  const saved = await cloudJson<{ id: string }>(
-    apiKey,
-    endpoint(agentId, id),
-    'save the schedule',
-    id ? 'PATCH' : 'POST',
+  const saved = await cloudJson<{ id: string }>(apiKey, endpoint(agentId, id), {
+    label: 'save the schedule',
+    method: id ? 'PATCH' : 'POST',
     body,
-  );
+  });
   return summary(
-    await cloudJson<CloudSchedule>(apiKey, endpoint(agentId, saved.id), 'load the saved schedule'),
+    await cloudJson<CloudSchedule>(apiKey, endpoint(agentId, saved.id), {
+      label: 'load the saved schedule',
+    }),
   );
 }
 
 export async function deleteCloudSchedule(apiKey: string, agentId: string, id: string) {
-  await cloudJson(apiKey, endpoint(agentId, id), 'delete the schedule', 'DELETE');
+  await cloudJson(apiKey, endpoint(agentId, id), {
+    label: 'delete the schedule',
+    method: 'DELETE',
+  });
 }
 
 export async function changeCloudSchedule(
   apiKey: string,
   agentId: string,
-  id: string,
-  action: ScheduleAction,
-  scheduledFor: unknown,
+  { id, action, scheduledFor }: ScheduleUpdate,
 ) {
   const path = endpoint(agentId, id);
   if (action === 'run') {
-    await cloudJson(apiKey, `${path}/run`, 'run the schedule', 'POST');
+    await cloudJson(apiKey, `${path}/run`, { label: 'run the schedule', method: 'POST' });
     return;
   }
   const time = typeof scheduledFor === 'string' ? Date.parse(scheduledFor) : NaN;
   if (scheduledFor !== undefined && (action !== 'resume' || !(time > Date.now())))
     throw new Error('Choose a future run time.');
-  await cloudJson(apiKey, path, 'update the schedule', 'PATCH', {
-    status: action === 'pause' ? 'paused' : 'active',
-    ...(scheduledFor !== undefined && { schedule: { type: 'one-time', scheduled_at: time } }),
+  await cloudJson(apiKey, path, {
+    label: 'update the schedule',
+    method: 'PATCH',
+    body: {
+      status: action === 'pause' ? 'paused' : 'active',
+      ...(scheduledFor !== undefined && { schedule: { type: 'one-time', scheduled_at: time } }),
+    },
   });
 }

@@ -43,7 +43,7 @@ export function SchedulesView({
   scheduleId?: string;
   onSelectSchedule: (id?: string) => void;
 }) {
-  const { result, refresh } = useResource(api.listSchedules, agent.id, 30_000);
+  const { result, refresh } = useResource(api.listSchedules, agent.id, { pollMs: 30_000 });
   const [now, setNow] = useState(() => new Date());
   const [order, setOrder] = useState('next');
   const [dialog, setDialog] = useState<{
@@ -75,7 +75,7 @@ export function SchedulesView({
   }
 
   async function change(schedule: AgentSchedule, action: ScheduleAction, scheduledFor?: string) {
-    await api.changeSchedule(agent.id, schedule.id, action, scheduledFor);
+    await api.changeSchedule(agent.id, schedule.id, { action, scheduledFor });
     reload();
   }
 

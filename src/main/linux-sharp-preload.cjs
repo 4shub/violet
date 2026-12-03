@@ -47,7 +47,8 @@ if (isLinuxElectron || forceWasmForTest) {
   const skipPattern = forceWasmForTest ? testNativeSharpPattern : linuxNativeSharpPattern;
 
   const originalResolveFilename = Module._resolveFilename;
-  Module._resolveFilename = function resolveFilename(request, parent, isMain, options) {
+  Module._resolveFilename = function resolveFilename(request, parent, ...rest) {
+    const [, options] = rest;
     if (typeof request === 'string' && skipPattern.test(request)) {
       let hasWasmFallback = false;
       try {
@@ -64,7 +65,7 @@ if (isLinuxElectron || forceWasmForTest) {
         throw error;
       }
     }
-    return originalResolveFilename.call(this, request, parent, isMain, options);
+    return originalResolveFilename.call(this, request, parent, ...rest);
   };
 
   const originalSpawn = childProcess.spawn;

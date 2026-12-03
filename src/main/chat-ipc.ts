@@ -161,6 +161,14 @@ function readId(value: unknown): string {
   return value;
 }
 
+type WorkspaceContext = {
+  sender: WebContents;
+  client: LettaAgentClient;
+  workspaceId?: string;
+};
+
+type CloudContext = WorkspaceContext & { workspaceId: string; apiKey: string };
+
 export function registerChatIpc(
   runtime: LocalRuntime,
   isTrusted: (event: IpcMainInvokeEvent) => boolean,
@@ -193,37 +201,24 @@ export function registerChatIpc(
 
   function handleWorkspace<T>(
     channel: string,
-    action: (
-      sender: WebContents,
-      client: LettaAgentClient,
-      workspaceId: string | undefined,
-      ...args: unknown[]
-    ) => T | Promise<T>,
+    action: (context: WorkspaceContext, ...args: unknown[]) => T | Promise<T>,
   ) {
     handle(channel, async (sender, ...args) =>
-      action(sender, await runtime.client(), undefined, ...args),
+      action({ sender, client: await runtime.client() }, ...args),
     );
-    handleCloud(channel, (sender, client, workspaceId, _apiKey, ...args) =>
-      action(sender, client, workspaceId, ...args),
-    );
+    handleCloud(channel, action);
   }
 
   function handleCloud<T>(
     channel: string,
-    action: (
-      sender: WebContents,
-      client: LettaAgentClient,
-      workspaceId: string,
-      apiKey: string,
-      ...args: unknown[]
-    ) => T | Promise<T>,
+    action: (context: CloudContext, ...args: unknown[]) => T | Promise<T>,
   ) {
     handle(cloudChannel(channel), async (sender, id, ...args) => {
       const workspaceId = readId(id);
       const apiKey = await getCloudCredential(workspaceId);
       const client = await createCloudClient(apiKey);
       try {
-        return await action(sender, client, workspaceId, apiKey, ...args);
+        return await action({ sender, client, workspaceId, apiKey }, ...args);
       } finally {
         await client.close();
       }
@@ -248,7 +243,7 @@ export function registerChatIpc(
     action: (turnId: string, ...args: unknown[]) => T | Promise<T>,
   ) {
     handle(channel, (_sender, rawId, ...args) => action(readId(rawId), ...args));
-    handle(cloudChannel(channel), async (_sender, rawWorkspaceId, rawId, ...args) => {
+    handle(cloudChannel(channel), async (_sender, rawWorkspaceId, ...[rawId, ...args]) => {
       const workspaceId = readId(rawWorkspaceId);
       await getCloudCredential(workspaceId);
       return action(scopedId(workspaceId, readId(rawId)), ...args);
@@ -292,7 +287,7 @@ export function registerChatIpc(
     action: (scopeKey: string, ...args: unknown[]) => Promise<T>,
   ) {
     handle(channel, (_sender, agentId, ...args) => action(readId(agentId), ...args));
-    handle(cloudChannel(channel), async (_sender, rawWorkspaceId, agentId, ...args) => {
+    handle(cloudChannel(channel), async (_sender, rawWorkspaceId, ...[agentId, ...args]) => {
       const workspaceId = readId(rawWorkspaceId);
       await getCloudCredential(workspaceId);
       return action(scopedId(workspaceId, readId(agentId)), ...args);
@@ -358,7 +353,7 @@ export function registerChatIpc(
         messages: await cloudJson<LettaConversationMessage[]>(
           await getCloudCredential(workspaceId),
           `/v1/conversations/default/messages?${params}`,
-          'load Main Chat',
+          { label: 'load Main Chat' },
         ),
       };
     }
@@ -376,8 +371,13 @@ export function registerChatIpc(
   async function history(
     client: LettaAgentClient,
     conversationId: string,
-    liveTimings?: ReadonlyMap<string, MessageTiming>,
-    workspaceId?: string,
+    {
+      liveTimings,
+      workspaceId,
+    }: {
+      liveTimings?: ReadonlyMap<string, MessageTiming>;
+      workspaceId?: string;
+    } = {},
   ) {
     const { createTranscriptAccumulator } = await import('@letta-ai/letta-agent-sdk');
     const page = conversationId.startsWith('agent-')
@@ -447,7 +447,7 @@ export function registerChatIpc(
       )
       .catch(() => agents);
   });
-  handle(cloudChannel(channels.agentFavorite), async (_sender, id, rawAgentId, favorite) => {
+  handle(cloudChannel(channels.agentFavorite), async (_sender, id, ...[rawAgentId, favorite]) => {
     const agentId = readId(rawAgentId);
     if (typeof favorite !== 'boolean') throw new Error('Invalid favorite state.');
     await setCloudAgentFavorite(await getCloudCredential(readId(id)), agentId, favorite);
@@ -455,7 +455,7 @@ export function registerChatIpc(
   handleCloudRequest(channels.agentAvatar, (apiKey, agentId) =>
     getCloudAgentAvatar(apiKey, memoryAgentId(agentId)),
   );
-  handleCloud(channels.agents, (_sender, client, workspaceId, apiKey) =>
+  handleCloud(channels.agents, ({ client, workspaceId, apiKey }) =>
     listAgents(
       client,
       workspaceId,
@@ -463,7 +463,7 @@ export function registerChatIpc(
     ),
   );
 
-  handleWorkspace(channels.newAgent, async (_sender, client, workspaceId, input) => {
+  handleWorkspace(channels.newAgent, async ({ client, workspaceId }, input) => {
     if (!input || typeof input !== 'object') throw new Error('Invalid agent details.');
     const { name, avatar } = input as { name?: unknown; avatar?: unknown };
     if (typeof name !== 'string' || !name.trim() || name.trim().length > 80) {
@@ -510,7 +510,7 @@ export function registerChatIpc(
     };
   }
 
-  handleWorkspace(channels.modelCatalog, (_sender, client) => loadModelCatalog(client));
+  handleWorkspace(channels.modelCatalog, ({ client }) => loadModelCatalog(client));
   handle(channels.subscriptionUsage, (_sender, input): Promise<SubscriptionWindow[]> => {
     const providerName = readId(input);
     if (!/^[A-Za-z0-9._-]+$/.test(providerName)) return Promise.resolve([]);
@@ -660,7 +660,7 @@ export function registerChatIpc(
   handle(channels.cancelProviderSignIn, () => {
     runtime.cancelProviderSignIn();
   });
-  handleWorkspace(channels.models, async (_sender, client) => {
+  handleWorkspace(channels.models, async ({ client }) => {
     const { models, connectedHandles, byokProviderAliases } = await loadModelCatalog(client);
     const connected = connectedHandles && new Set(connectedHandles);
     const aliases = new Map(Object.entries(byokProviderAliases ?? {}));
@@ -672,7 +672,7 @@ export function registerChatIpc(
       });
   });
 
-  handleWorkspace(channels.conversations, async (_sender, client, workspaceId, rawAgentId) => {
+  handleWorkspace(channels.conversations, async ({ client, workspaceId }, rawAgentId) => {
     const agentId = readId(rawAgentId);
     const [conversations, devicePins, cloudPins, mainPage] = await Promise.all([
       client.conversations.list({
@@ -728,7 +728,7 @@ export function registerChatIpc(
 
   handleWorkspace(
     channels.changeConversation,
-    async (_sender, client, workspaceId, rawAgentId, rawId, action) => {
+    async ({ client, workspaceId }, rawAgentId, ...[rawId, action]) => {
       const agentId = readId(rawAgentId);
       const id = readId(rawId);
       if (id.startsWith('agent-')) throw new Error('Main Chat cannot be pinned or archived.');
@@ -752,7 +752,7 @@ export function registerChatIpc(
 
   handleWorkspace(
     channels.renameConversation,
-    async (_sender, client, _workspaceId, rawAgentId, rawId, rawTitle) => {
+    async ({ client }, rawAgentId, ...[rawId, rawTitle]) => {
       const agentId = readId(rawAgentId);
       const id = readId(rawId);
       if (id.startsWith('agent-')) throw new Error('Main Chat cannot be renamed.');
@@ -768,9 +768,15 @@ export function registerChatIpc(
   async function openDraft(
     client: LettaAgentClient,
     agentId: string,
-    workspaceId: string | undefined,
-    projectId: string | undefined,
-    sendingDraftIds: ReadonlySet<string>,
+    {
+      workspaceId,
+      projectId,
+      sendingDraftIds,
+    }: {
+      workspaceId?: string;
+      projectId?: string;
+      sendingDraftIds: ReadonlySet<string>;
+    },
   ): Promise<Conversation> {
     const scopeKey = scopedId(workspaceId, agentId);
     const allProjects = await projectStore.listProjects(scopeKey);
@@ -826,7 +832,7 @@ export function registerChatIpc(
 
   handleWorkspace(
     channels.newConversation,
-    (_sender, client, workspaceId, rawAgentId, rawProjectId, rawSendingDraftIds) => {
+    ({ client, workspaceId }, rawAgentId, ...[rawProjectId, rawSendingDraftIds]) => {
       const agentId = readId(rawAgentId);
       const projectId = rawProjectId === undefined ? undefined : readId(rawProjectId);
       if (rawSendingDraftIds !== undefined && !Array.isArray(rawSendingDraftIds))
@@ -836,7 +842,7 @@ export function registerChatIpc(
       const pending = openingDrafts.get(key);
       if (pending) return pending;
 
-      const draft = openDraft(client, agentId, workspaceId, projectId, sendingDraftIds).finally(
+      const draft = openDraft(client, agentId, { workspaceId, projectId, sendingDraftIds }).finally(
         () => openingDrafts.delete(key),
       );
       openingDrafts.set(key, draft);
@@ -846,56 +852,54 @@ export function registerChatIpc(
 
   handleWorkspace(
     channels.messages,
-    async (_sender, client, workspaceId, conversationId) =>
-      (await history(client, readId(conversationId), undefined, workspaceId)).messages,
+    async ({ client, workspaceId }, conversationId) =>
+      (await history(client, readId(conversationId), { workspaceId })).messages,
   );
   handle(channels.schedules, (_sender, rawAgentId) => {
     const agentId = readId(rawAgentId);
     return runtime.withAppServer((client) => listSchedules(client, agentId));
   });
-  handle(channels.saveSchedule, async (_sender, rawAgentId, input, rawId) => {
+  handle(channels.saveSchedule, async (_sender, rawAgentId, ...[input, rawId]) => {
     const agentId = readId(rawAgentId);
     const id = rawId === undefined ? undefined : readId(rawId);
     if (!id) await (await runtime.client()).agents.retrieve(agentId);
-    return runtime.withAppServer((client) => saveSchedule(client, agentId, input, id));
+    return runtime.withAppServer((client) => saveSchedule(client, agentId, { input, id }));
   });
   handle(channels.deleteSchedule, (_sender, rawAgentId, rawId) => {
     const agentId = readId(rawAgentId);
     const id = readId(rawId);
     return runtime.withAppServer((client) => deleteSchedule(client, agentId, id));
   });
-  handle(channels.changeSchedule, (_sender, rawAgentId, rawId, action, scheduledFor) => {
-    const agentId = readId(rawAgentId);
+  function readScheduleUpdate([rawId, action, scheduledFor]: unknown[]) {
     const id = readId(rawId);
     if (action !== 'run' && action !== 'pause' && action !== 'resume')
       throw new Error('Invalid schedule action.');
-    return runtime.withAppServer((client) =>
-      changeSchedule(client, agentId, id, action, scheduledFor),
-    );
+    return { id, action, scheduledFor } as const;
+  }
+  handle(channels.changeSchedule, (_sender, rawAgentId, ...args) => {
+    const agentId = readId(rawAgentId);
+    const update = readScheduleUpdate(args);
+    return runtime.withAppServer((client) => changeSchedule(client, agentId, update));
   });
   handleCloudRequest(channels.schedules, (apiKey, agentId) =>
     listCloudSchedules(apiKey, readId(agentId)),
   );
-  handleCloudRequest(channels.saveSchedule, (apiKey, agentId, input, rawId) =>
-    saveCloudSchedule(
-      apiKey,
-      readId(agentId),
+  handleCloudRequest(channels.saveSchedule, (apiKey, agentId, ...[input, rawId]) =>
+    saveCloudSchedule(apiKey, readId(agentId), {
       input,
-      rawId === undefined ? undefined : readId(rawId),
-    ),
+      id: rawId === undefined ? undefined : readId(rawId),
+    }),
   );
   handleCloudRequest(channels.deleteSchedule, (apiKey, agentId, id) =>
     deleteCloudSchedule(apiKey, readId(agentId), readId(id)),
   );
-  handleCloudRequest(channels.changeSchedule, (apiKey, agentId, id, action, scheduledFor) => {
-    if (action !== 'run' && action !== 'pause' && action !== 'resume')
-      throw new Error('Invalid schedule action.');
-    return changeCloudSchedule(apiKey, readId(agentId), readId(id), action, scheduledFor);
-  });
+  handleCloudRequest(channels.changeSchedule, (apiKey, agentId, ...args) =>
+    changeCloudSchedule(apiKey, readId(agentId), readScheduleUpdate(args)),
+  );
 
   handleWorkspace(
     channels.send,
-    async (sender, client, workspaceId, rawId, rawInput): Promise<TurnResult> => {
+    async ({ sender, client, workspaceId }, rawId, rawInput): Promise<TurnResult> => {
       const conversationId = readId(rawId);
       const isMainChat = conversationId.startsWith('agent-');
       const turnId = scopedId(workspaceId, conversationId);
@@ -935,7 +939,7 @@ export function registerChatIpc(
       try {
         const [{ createTranscriptAccumulator }, { messages: previous }] = await Promise.all([
           import('@letta-ai/letta-agent-sdk'),
-          history(client, conversationId, undefined, workspaceId),
+          history(client, conversationId, { workspaceId }),
         ]);
         messages = previous;
         if (turn.stopped) return { messages };
@@ -1106,12 +1110,10 @@ export function registerChatIpc(
 
         turnQueue.close();
         finishActivity();
-        const { messages: saved, lastMessageAt } = await history(
-          client,
-          conversationId,
+        const { messages: saved, lastMessageAt } = await history(client, conversationId, {
           liveTimings,
           workspaceId,
-        );
+        });
         const priorIds = new Set(previous.map(({ id }) => id));
         const hasNewMessages = saved.some(({ id }) => !priorIds.has(id));
         if (hasNewMessages) messages = response ? markQuestionAnswered(saved, response) : saved;

@@ -284,11 +284,9 @@ function Workspace({
   const view = navigation.current?.view;
   const schedulesOpen = view === 'schedules';
   const memoryOpen = view === 'memory';
-  const conversations = useResource(
-    api.listConversations,
-    agent?.id,
-    schedulesOpen && !settingsOpen ? 15_000 : undefined,
-  );
+  const conversations = useResource(api.listConversations, agent?.id, {
+    pollMs: schedulesOpen && !settingsOpen ? 15_000 : undefined,
+  });
   const projectsResource = useResource(api.listProjects, agent?.id);
   const agentProjects = agent
     ? (projectsByAgent[agent.id] ??
@@ -504,14 +502,13 @@ function Workspace({
         ? targetId
         : crypto.randomUUID();
     visit({ agentId, conversationId: pendingId, paneKey: pendingId });
-    void openChat(agentId, pendingId, projectId, baseProjects);
+    void openChat(agentId, pendingId, { projectId, baseProjects });
   }
 
   async function openChat(
     agentId: string,
     pendingId: string,
-    projectId: string | undefined,
-    baseProjects: Project[],
+    { projectId, baseProjects }: { projectId?: string; baseProjects: Project[] },
   ) {
     const revision = navigationRevision.current;
     setCreatingChat(true);
@@ -912,8 +909,8 @@ function Workspace({
             deviceDirectories={api.deviceDirectories}
             getSubscriptionUsage={api.getSubscriptionUsage}
             turn={turns[conversation.id]}
-            onSend={(input, messages) => send(agent.id, conversation, input, messages)}
-            onQueue={(input, messages) => queue(agent.id, conversation, input, messages)}
+            onSend={(input, messages) => send(agent.id, conversation, { input, messages })}
+            onQueue={(input, messages) => queue(agent.id, conversation, { input, messages })}
             onUnqueue={(itemId) => unqueue(conversation.id, itemId)}
             onStop={() => stop(conversation.id)}
           />

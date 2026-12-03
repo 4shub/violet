@@ -35,7 +35,7 @@ export function createChatApi(
     saveSchedule: (agentId, input, scheduleId) =>
       invoke(channels.saveSchedule, agentId, input, scheduleId),
     deleteSchedule: (agentId, scheduleId) => invoke(channels.deleteSchedule, agentId, scheduleId),
-    changeSchedule: (agentId, scheduleId, action, scheduledFor) =>
+    changeSchedule: (agentId, scheduleId, { action, scheduledFor }) =>
       invoke(channels.changeSchedule, agentId, scheduleId, action, scheduledFor),
     listMessages: (conversationId) => invoke(channels.messages, conversationId),
     listModels: () => invoke(channels.models),

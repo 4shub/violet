@@ -7,7 +7,7 @@ import {
 } from '../shared/chat';
 import { createChatApi } from '../shared/chat-api';
 import type { ContextMenuRequest } from '../shared/context-menu';
-import type { ScheduleAction, ScheduleInput } from '../shared/schedules';
+import type { ScheduleChange, ScheduleInput } from '../shared/schedules';
 
 declare global {
   interface Window {
@@ -48,12 +48,8 @@ export const chat = {
     window.violet.saveSchedule(agentId, input, scheduleId),
   deleteSchedule: (agentId: string, scheduleId: string) =>
     window.violet.deleteSchedule(agentId, scheduleId),
-  changeSchedule: (
-    agentId: string,
-    scheduleId: string,
-    action: ScheduleAction,
-    scheduledFor?: string,
-  ) => window.violet.changeSchedule(agentId, scheduleId, action, scheduledFor),
+  changeSchedule: (agentId: string, scheduleId: string, change: ScheduleChange) =>
+    window.violet.changeSchedule(agentId, scheduleId, change),
   listMessages: (conversationId: string) => window.violet.listMessages(conversationId),
   createConversation: (agentId, projectId, sendingDraftIds) =>
     window.violet.createConversation(agentId, projectId, sendingDraftIds),

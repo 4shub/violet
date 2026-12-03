@@ -3,7 +3,13 @@ import type { Agent } from '../shared/chat';
 
 export const cloudApiUrl = 'https://api.letta.com';
 
-export async function cloudRequest(apiKey: string, path: string, method = 'GET', body?: unknown) {
+type CloudRequestOptions = { method?: string; body?: unknown };
+
+async function cloudRequest(
+  apiKey: string,
+  path: string,
+  { method = 'GET', body }: CloudRequestOptions,
+) {
   return fetch(new URL(path, cloudApiUrl), {
     method,
     headers: {
@@ -20,11 +26,9 @@ export async function cloudRequest(apiKey: string, path: string, method = 'GET',
 export async function cloudJson<T>(
   apiKey: string,
   path: string,
-  label: string,
-  method = 'GET',
-  body?: unknown,
+  { label, ...options }: CloudRequestOptions & { label: string },
 ): Promise<T> {
-  const response = await cloudRequest(apiKey, path, method, body);
+  const response = await cloudRequest(apiKey, path, options);
   if (!response.ok) throw new Error(`Letta Cloud couldn’t ${label} (${response.status}).`);
   return response.json() as Promise<T>;
 }
@@ -107,7 +111,7 @@ export async function listCloudConversationPins(apiKey: string, agentId: string)
     const page = await cloudJson<(LettaConversation & { is_pinned?: boolean })[]>(
       apiKey,
       `/v1/conversations?${query}`,
-      'load pinned chats',
+      { label: 'load pinned chats' },
     );
     pinned.push(...page.filter((item) => item.agent_id === agentId && item.is_pinned === true));
     if (page.length < pageSize) return pinned;
@@ -119,13 +123,11 @@ export async function listCloudConversationPins(apiKey: string, agentId: string)
 }
 
 export async function setCloudConversationPin(apiKey: string, id: string, pinned: boolean) {
-  await cloudJson(
-    apiKey,
-    `/v1/conversations/${encodeURIComponent(id)}`,
-    'update the chat pin',
-    'PATCH',
-    { is_pinned: pinned },
-  );
+  await cloudJson(apiKey, `/v1/conversations/${encodeURIComponent(id)}`, {
+    label: 'update the chat pin',
+    method: 'PATCH',
+    body: { is_pinned: pinned },
+  });
 }
 
 export async function validateCloudKey(apiKey: string) {

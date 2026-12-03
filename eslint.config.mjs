@@ -13,6 +13,7 @@ export default defineConfig(
     'storybook-static/',
   ]),
   js.configs.recommended,
+  { rules: { 'max-params': ['error', 3] } },
   {
     files: ['**/*.{ts,tsx}'],
     extends: [tseslint.configs.recommendedTypeChecked],
