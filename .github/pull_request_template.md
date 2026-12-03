@@ -28,7 +28,7 @@
 
 ## Screenshots / UI Changes
 
-<!-- Add before/after screenshots or screen recordings if applicable. -->
+<!-- A short video demo is required for any new or changed user interaction. Show the action and the resulting behavior; screenshots alone aren't enough. For visual-only changes, include screenshots instead. -->
 
 ## Checklist
 
