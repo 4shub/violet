@@ -18,13 +18,13 @@ Please leave feedback/bugs/features in issues!
 
 ## Downloads
 
-### Violet v0.1.7
+### Violet v0.1.9
 
-- [Download for macOS on Apple Silicon (arm64 ZIP)](https://github.com/4shub/violet/releases/download/v0.1.7/Violet-darwin-arm64-0.1.7.zip)
-- [Download for macOS on Intel (x64 ZIP)](https://github.com/4shub/violet/releases/download/v0.1.7/Violet-darwin-x64-0.1.7.zip)
-- [Download for Windows (x64 ZIP)](https://github.com/4shub/violet/releases/download/v0.1.7/Violet-win32-x64-0.1.7.zip)
+- [Download for macOS on Apple Silicon (arm64 ZIP)](https://github.com/4shub/violet/releases/download/v0.1.9/Violet-darwin-arm64-0.1.9.zip)
+- [Download for macOS on Intel (x64 ZIP)](https://github.com/4shub/violet/releases/download/v0.1.9/Violet-darwin-x64-0.1.9.zip)
+- [Download for Windows (x64 ZIP)](https://github.com/4shub/violet/releases/download/v0.1.9/Violet-win32-x64-0.1.9.zip)
 
-[Release notes](https://github.com/4shub/violet/releases/tag/v0.1.7) · [All releases](https://github.com/4shub/violet/releases)
+[Release notes](https://github.com/4shub/violet/releases/tag/v0.1.9) · [All releases](https://github.com/4shub/violet/releases)
 
 ## Contribute
 
