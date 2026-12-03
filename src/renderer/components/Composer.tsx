@@ -15,6 +15,7 @@ import {
   type ChatComputer,
   type ChatInput,
 } from '../../shared/chat';
+import { readChatDraft, writeChatDraft } from '../chat-drafts';
 import { describeError, useResource } from '../use-resource';
 import { ComputerPicker, WorkingDirectoryPicker } from './ComputerPicker';
 import { SubscriptionMeter } from './SubscriptionMeter';
@@ -182,6 +183,7 @@ export function Composer({
   deviceDirectories,
   busy,
   disabled,
+  preparing,
   onSend,
   onQueue,
   onStop,
@@ -199,17 +201,20 @@ export function Composer({
   deviceDirectories?: ChatApi['deviceDirectories'];
   busy: boolean;
   disabled: boolean;
+  preparing: boolean;
   onSend: (input: ChatInput) => boolean;
   onQueue?: (input: ChatInput) => boolean;
   onStop: () => void;
 }) {
-  const [draft, setDraft] = useState(() => {
-    try {
-      return window.sessionStorage.getItem(draftKey) ?? '';
-    } catch {
-      return '';
-    }
-  });
+  const [draftState, setDraft] = useState(() => ({
+    key: draftKey,
+    text: readChatDraft(draftKey) ?? '',
+  }));
+  const draft = draftState.text;
+  // The pane stays mounted when a pending chat resolves to a real conversation.
+  if (draftState.key !== draftKey) {
+    setDraft({ key: draftKey, text: draft || (readChatDraft(draftKey) ?? '') });
+  }
   const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
   const [composerError, setComposerError] = useState('');
   const [reading, setReading] = useState(false);
@@ -218,7 +223,7 @@ export function Composer({
   const [chosenDirectory, setChosenDirectory] = useState<string>();
   const initialDirectory = useResource(
     deviceDirectories?.get ?? noDirectory,
-    deviceDirectories ? conversationId : undefined,
+    deviceDirectories && !preparing ? conversationId : undefined,
   );
   const directory =
     chosenDirectory ??
@@ -227,6 +232,7 @@ export function Composer({
   const hasContent = Boolean(draft.trim() || attachments.length);
   const canSubmit =
     !disabled &&
+    !preparing &&
     !reading &&
     (!deviceDirectories || computer === 'cloud' || Boolean(directory)) &&
     hasContent;
@@ -234,13 +240,8 @@ export function Composer({
   const canQueue = busy && Boolean(onQueue) && canSubmit;
 
   function updateDraft(text: string) {
-    setDraft(text);
-    try {
-      if (text) window.sessionStorage.setItem(draftKey, text);
-      else window.sessionStorage.removeItem(draftKey);
-    } catch {
-      // Storage can be unavailable; keep the composer usable without persistence.
-    }
+    setDraft({ key: draftKey, text });
+    writeChatDraft(draftKey, text);
   }
 
   async function addFiles(selected: File[]) {
@@ -343,6 +344,7 @@ export function Composer({
         onChange={(event) => updateDraft(event.target.value)}
         maxLength={32_000}
         rows={1}
+        autoFocus={preparing}
         disabled={disabled}
         onPaste={pasteImages}
         onKeyDown={(event) => {
@@ -403,7 +405,7 @@ export function Composer({
                 conversationId={conversationId}
                 directories={deviceDirectories}
                 directory={directory}
-                disabled={disabled || busy}
+                disabled={disabled || busy || preparing}
                 onChange={setChosenDirectory}
                 onError={setComposerError}
               />

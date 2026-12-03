@@ -7,6 +7,7 @@ import type {
   Conversation,
   Message,
 } from '../../shared/chat';
+import { chatDraftKey } from '../chat-drafts';
 import { useResource } from '../use-resource';
 import type { Turn } from '../use-turns';
 import { Composer } from './Composer';
@@ -40,6 +41,9 @@ export function ChatPane({
   agent,
   conversation,
   preferenceScope,
+  preparing = false,
+  preparationError,
+  onRetryPreparation,
   acceptFileDrop,
   listMessages,
   listModels,
@@ -55,6 +59,9 @@ export function ChatPane({
   agent: Agent;
   conversation: Conversation;
   preferenceScope: string;
+  preparing?: boolean;
+  preparationError?: string;
+  onRetryPreparation?: () => void;
   acceptFileDrop: boolean;
   listMessages: ChatApi['listMessages'];
   listModels?: ChatApi['listModels'];
@@ -68,7 +75,9 @@ export function ChatPane({
   onStop: () => void;
 }) {
   const [computer, setComputer] = useState<ChatComputer['kind']>('device');
-  const history = useResource(listMessages, conversation.id);
+  // Drafts have already been verified empty by the API. Never request history for a preview ID.
+  const needsHistory = !preparing && !conversation.draft && !turn;
+  const history = useResource(listMessages, needsHistory ? conversation.id : undefined);
   const messages = turn?.messages ?? (history.result.status === 'ready' ? history.result.data : []);
   const queuedMessages = turn?.queue ?? [];
 
@@ -85,7 +94,7 @@ export function ChatPane({
           agent={agent}
           messages={messages}
           busy={turn?.busy ?? false}
-          loading={history.result.status === 'loading' && !turn}
+          loading={needsHistory && history.result.status === 'loading'}
           onAnswerQuestion={(questionAnswer) =>
             onSend(
               {
@@ -100,6 +109,13 @@ export function ChatPane({
         />
       )}
       <div className="composer-area">
+        {preparationError && (
+          <div role="alert">
+            <PaneMessage title="Couldn’t start a new chat" onRetry={onRetryPreparation}>
+              {preparationError}
+            </PaneMessage>
+          </div>
+        )}
         {turn?.error && (
           <p className="inline-error" role="alert">
             {turn.error}
@@ -142,14 +158,15 @@ export function ChatPane({
           getSubscriptionUsage={getSubscriptionUsage}
           listModels={listModels}
           conversationId={conversation.id}
-          draftKey={`violet:chat-draft:${JSON.stringify([preferenceScope, conversation.id])}`}
+          draftKey={chatDraftKey(preferenceScope, conversation.id)}
           acceptFileDrop={acceptFileDrop}
           cloud={cloud}
           computer={computer}
           onSelectComputer={setComputer}
           deviceDirectories={deviceDirectories}
           busy={turn?.busy ?? false}
-          disabled={history.result.status !== 'ready' && !turn}
+          disabled={needsHistory && history.result.status !== 'ready'}
+          preparing={preparing}
           onSend={(input) => onSend(input, messages)}
           onQueue={(input) => onQueue(input, messages)}
           onStop={onStop}

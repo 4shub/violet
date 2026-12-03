@@ -769,7 +769,8 @@ export function registerChatIpc(
     client: LettaAgentClient,
     agentId: string,
     workspaceId: string | undefined,
-    projectId?: string,
+    projectId: string | undefined,
+    sendingDraftIds: ReadonlySet<string>,
   ): Promise<Conversation> {
     const scopeKey = scopedId(workspaceId, agentId);
     const allProjects = await projectStore.listProjects(scopeKey);
@@ -789,6 +790,9 @@ export function registerChatIpc(
         after,
       });
       for (const conversation of conversations) {
+        const sending = () =>
+          sendingDraftIds.has(conversation.id) ||
+          active.has(scopedId(workspaceId, conversation.id));
         const matchesScope = projectConversationIds
           ? projectConversationIds.has(conversation.id)
           : !assignedIds.has(conversation.id);
@@ -796,7 +800,9 @@ export function registerChatIpc(
           matchesScope &&
           !conversation.archived &&
           isUntitledConversation(conversation) &&
-          !(await history(client, conversation.id)).messages.length
+          !sending() &&
+          !(await history(client, conversation.id)).messages.length &&
+          !sending()
         ) {
           draft = { ...conversationSummary(conversation), draft: true };
           break;
@@ -820,15 +826,18 @@ export function registerChatIpc(
 
   handleWorkspace(
     channels.newConversation,
-    (_sender, client, workspaceId, rawAgentId, rawProjectId) => {
+    (_sender, client, workspaceId, rawAgentId, rawProjectId, rawSendingDraftIds) => {
       const agentId = readId(rawAgentId);
       const projectId = rawProjectId === undefined ? undefined : readId(rawProjectId);
-      const key = `${scopedId(workspaceId, agentId)}:${projectId ?? ''}`;
+      if (rawSendingDraftIds !== undefined && !Array.isArray(rawSendingDraftIds))
+        throw new Error('Invalid draft IDs.');
+      const sendingDraftIds = new Set(rawSendingDraftIds?.map((id: unknown) => readId(id)));
+      const key = JSON.stringify([workspaceId, agentId, projectId, [...sendingDraftIds].sort()]);
       const pending = openingDrafts.get(key);
       if (pending) return pending;
 
-      const draft = openDraft(client, agentId, workspaceId, projectId).finally(() =>
-        openingDrafts.delete(key),
+      const draft = openDraft(client, agentId, workspaceId, projectId, sendingDraftIds).finally(
+        () => openingDrafts.delete(key),
       );
       openingDrafts.set(key, draft);
       return draft;

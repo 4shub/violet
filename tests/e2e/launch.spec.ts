@@ -1560,9 +1560,9 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       const rail = window.getByRole('navigation', { name: 'Agents' });
       const atlas = rail.getByRole('button', { name: 'Atlas' });
       const lyra = rail.getByRole('button', { name: 'Lyra' });
-      await test.step('Set up the agents and their chat history', async () => {
+      const draftGate = await test.step('Set up the agents and their chat history', async () => {
         await expect(window.getByText('No local agents yet')).toBeVisible({ timeout: 20_000 });
-        await desktop.evaluate(({ app }, fixtureModel) => {
+        const draftGate = await desktop.evaluateHandle(({ app }, fixtureModel) => {
           const { createRequire } = process.getBuiltinModule('node:module');
           const load = createRequire(`${app.getAppPath()}/package.json`);
           const { LettaAgentClient } = load(
@@ -1570,15 +1570,33 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
           ) as typeof import('@letta-ai/letta-agent-sdk');
           // eslint-disable-next-line @typescript-eslint/unbound-method -- The wrapper forwards the live client with call().
           const createAgent = LettaAgentClient.prototype.createAgent;
+          let conversations: InstanceType<typeof LettaAgentClient>['conversations'] | undefined;
           // Seed the named chat through the same Letta server the app will use for the test.
           LettaAgentClient.prototype.createAgent = async function (options) {
             const id = await createAgent.call(this, { ...options, model: fixtureModel });
             if (options?.name === 'Atlas') {
+              conversations = this.conversations;
               await this.conversations.create({ agentId: id, summary: 'Trip notes' });
             } else if (options?.name === 'Lyra') {
               LettaAgentClient.prototype.createAgent = createAgent;
             }
             return id;
+          };
+          let release = () => {};
+          return {
+            hold() {
+              if (!conversations) throw new Error('The fixture client is missing.');
+              const resource = conversations;
+              const list = resource.list.bind(resource);
+              const gate = new Promise<void>((resolve) => {
+                release = resolve;
+              });
+              resource.list = async (...args) => {
+                await gate;
+                return list(...args);
+              };
+            },
+            release: () => release(),
           };
         }, `ollama/${model}`);
 
@@ -1592,6 +1610,7 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
             timeout: 20_000,
           });
         }
+        return draftGate;
       });
       await lyra.click({ timeout: 20_000 });
       await expect(atlas.locator('.avatar-art svg')).toBeVisible();
@@ -1771,8 +1790,22 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await original.click();
       await expect(window.getByRole('heading', { name: 'Trip notes' })).toBeVisible();
       await expect(window.getByText('Send a message to start the conversation.')).toBeVisible();
+      await draftGate.evaluate((gate) => gate.hold());
+      const composer = window.getByRole('textbox', { name: 'Message Atlas' });
       await window.getByRole('button', { name: 'New Chat', exact: true }).click();
       await expect(window.getByRole('heading', { name: 'New chat', exact: true })).toBeVisible();
+      await expect(composer).toBeFocused();
+      await composer.fill('Typed before Letta responded');
+      await expect(
+        window.getByRole('button', { name: 'Send message', exact: true }),
+      ).toBeDisabled();
+      await test.info().attach('Typing before the draft is ready', {
+        body: await window.screenshot(),
+        contentType: 'image/png',
+      });
+      await draftGate.evaluate((gate) => gate.release());
+      await expect(window.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
+      await expect(composer).toHaveValue('Typed before Letta responded');
       await window.getByRole('button', { name: 'Back', exact: true }).click();
       await expect(window.getByRole('heading', { name: 'Trip notes' })).toBeVisible();
       await window.getByRole('button', { name: 'Hide sidebars' }).click();
@@ -1782,8 +1815,8 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await expect(window.getByRole('heading', { name: 'New chat', exact: true })).toBeVisible();
       await window.getByRole('button', { name: 'Show sidebars' }).click();
       await expect(rail).toBeVisible();
-      const composer = window.getByRole('textbox', { name: 'Message Atlas' });
       await expect(composer).toBeEnabled();
+      await expect(composer).toHaveValue('Typed before Letta responded');
       await composer.fill('Unsent draft');
       const newChat = window.getByRole('button', { name: 'New Chat', exact: true });
       await newChat.click();
@@ -1931,6 +1964,10 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
           deadline?: number | null;
           sentIds: (string | undefined)[];
         } = { sentIds: [] };
+        let release = () => {};
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
         LettaAgentClient.prototype.resumeSession = function (...args) {
           const session = resumeSession.call(this, ...args);
           const { turns } = session as LettaCodeSession & {
@@ -1939,6 +1976,7 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
           observed.deadline = turns.requestTimeoutMs ?? null;
           const send = session.send.bind(session);
           session.send = async (...input) => {
+            await gate;
             await send(...input);
             observed.sentIds.push(input[1]?.otid);
           };
@@ -1946,6 +1984,7 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
         };
         return {
           observed,
+          release: () => release(),
           stopObserving() {
             LettaAgentClient.prototype.resumeSession = resumeSession;
           },
@@ -1962,6 +2001,19 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await expect(conversationSpinner).toBeVisible();
       await expect(repliedChat).toHaveAccessibleDescription(/^Running · /);
       await expect(original.locator('.conversation-spinner')).toHaveCount(0);
+      // Letta still sees the first chat as empty until the gated send reaches the app server.
+      await newChat.click();
+      await expect(newChat).toBeEnabled();
+      await expect(window.getByRole('heading', { name: 'New chat', exact: true })).toBeVisible();
+      await expect(composer).toHaveValue('');
+      await expect(repliedChat).toHaveAttribute('aria-pressed', 'false');
+      await expect(conversationSpinner).toBeVisible();
+      await test.info().attach('New chat while the previous first message is sending', {
+        body: await window.screenshot(),
+        contentType: 'image/png',
+      });
+      await repliedChat.click();
+      await turn.evaluate((probe) => probe.release());
       await expect(conversationSpinnerIcon).toHaveCSS('animation-name', 'conversation-spin');
       const thinking = window.getByRole('status').filter({ hasText: 'Thinking…' });
       await expect(thinking).toBeVisible();

@@ -19,8 +19,8 @@ export function createChatApi(
       invoke(channels.changeConversation, agentId, id, action),
     renameConversation: (agentId, id, title) =>
       invoke(channels.renameConversation, agentId, id, title),
-    createConversation: (agentId, projectId) =>
-      invoke(channels.newConversation, agentId, projectId),
+    createConversation: (agentId, projectId, sendingDraftIds) =>
+      invoke(channels.newConversation, agentId, projectId, sendingDraftIds),
     listProjects: (agentId) => invoke(channels.projects, agentId),
     chooseProjectDirectory: () => invoke(channels.chooseProjectDirectory),
     createProject: (agentId, input) => invoke(channels.createProject, agentId, input),
