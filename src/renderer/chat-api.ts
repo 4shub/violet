@@ -11,7 +11,7 @@ import type { ScheduleAction, ScheduleInput } from '../shared/schedules';
 
 declare global {
   interface Window {
-    violet: ChatApi & Required<Pick<ChatApi, 'deviceDirectories'>>;
+    violet: ChatApi & Required<Pick<ChatApi, 'deviceDirectories' | 'saveConversationDebugDump'>>;
     violetCloud: {
       invoke<Result>(workspaceId: string, channel: string, ...args: unknown[]): Promise<Result>;
       onTurnUpdate(
@@ -55,6 +55,8 @@ export const chat = {
     scheduledFor?: string,
   ) => window.violet.changeSchedule(agentId, scheduleId, action, scheduledFor),
   listMessages: (conversationId: string) => window.violet.listMessages(conversationId),
+  saveConversationDebugDump: (conversationId: string) =>
+    window.violet.saveConversationDebugDump(conversationId),
   createConversation: (agentId, projectId, sendingDraftIds) =>
     window.violet.createConversation(agentId, projectId, sendingDraftIds),
   listProjects: (agentId: string) => window.violet.listProjects(agentId),

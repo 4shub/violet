@@ -101,7 +101,7 @@ function ToolCall({
 const skillContent =
   /^<skill_content\s+name="([^"]+)"\s*>([\s\S]*?)<\/skill_content>(?:[ \t]*\r?\n)*/;
 
-function ChatMessage({
+export function ChatMessage({
   message,
   agent,
   expanded,
@@ -141,7 +141,7 @@ function ChatMessage({
     <>
       {cards}
       {role === 'user' && message.images && <MessageImages images={message.images} />}
-      {(!cards.length || text.trim()) && (
+      {Boolean(text.trim()) && (
         <article className={`message message-${role}`}>
           {role === 'assistant' && <Avatar agent={agent} small />}
           <div>

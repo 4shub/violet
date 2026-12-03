@@ -230,6 +230,36 @@ export type Message = MessageTiming &
       }
   );
 
+export interface HiddenTranscriptRow {
+  key: string;
+  kind: 'user' | 'assistant' | 'reasoning';
+  uuid?: string;
+  reason: 'task-notification' | 'system-context' | 'empty';
+  rawPreview: string;
+}
+
+export interface ConversationDebugDump {
+  capturedAt: string;
+  app: {
+    version: string;
+    platform: string;
+    electron?: string;
+  };
+  environment: Environment;
+  conversationId: string;
+  lastMessageAt: string | null;
+  counts: {
+    rawMessages: number;
+    transcriptRows: number;
+    renderedMessages: number;
+    hiddenRows: number;
+  };
+  hiddenRows: HiddenTranscriptRow[];
+  rawMessages: unknown[];
+  transcriptRows: unknown[];
+  renderedMessages: unknown[];
+}
+
 export interface TurnUpdate {
   conversationId: string;
   messages?: Message[];
@@ -316,6 +346,7 @@ export interface ChatApi {
     scheduledFor?: string,
   ) => Promise<void>;
   listMessages: (conversationId: string) => Promise<Message[]>;
+  saveConversationDebugDump?: (conversationId: string) => Promise<void>;
   listModels: () => Promise<ChatModel[]>;
   getSubscriptionUsage: (providerName: string) => Promise<SubscriptionWindow[]>;
   listModelCatalog: () => Promise<ModelCatalog>;
@@ -361,6 +392,7 @@ export const channels = {
   deleteSchedule: 'violet:delete-schedule',
   changeSchedule: 'violet:change-schedule',
   messages: 'violet:messages',
+  saveConversationDebugDump: 'violet:save-conversation-debug-dump',
   models: 'violet:models',
   subscriptionUsage: 'violet:subscription-usage',
   modelCatalog: 'violet:model-catalog',

@@ -293,6 +293,11 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
   const desktop = await launch(profile);
   try {
     const contextMenu = await captureContextMenu(desktop);
+    const debugPath = join(profile, 'conversation-debug.json');
+    await desktop.evaluate(({ dialog }, filePath) => {
+      dialog.showMessageBox = () => Promise.resolve({ response: 1, checkboxChecked: false });
+      dialog.showSaveDialog = () => Promise.resolve({ canceled: false, filePath });
+    }, debugPath);
     const command = `printf '%s\\n' 'hello  world'\nprintf '%s\\n' '${'hello  world '.repeat(20)}'`;
     const { home, directory } = await desktop.evaluate(
       ({ app, dialog, ipcMain, nativeImage, safeStorage }, command) => {
@@ -515,6 +520,13 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
                   message_type: 'assistant_message',
                   content: 'This message belongs to Main Chat.',
                   date: '2026-01-01T00:00:00Z',
+                },
+                {
+                  id: 'main-chat-monitor',
+                  message_type: 'user_message',
+                  content:
+                    '<task-notification>\n<task-id>monitor-fixture</task-id>\n<summary>Monitor event</summary>\n</task-notification>',
+                  date: '2025-12-31T23:59:59Z',
                 },
               ]);
             case `/v1/conversations/${conversationId}/messages`:
@@ -945,6 +957,20 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
     await expect(main.locator('time')).toHaveAttribute('datetime', '2026-01-01T00:00:00Z');
     await main.click();
     await expect(window.getByText('This message belongs to Main Chat.')).toBeVisible();
+    await expect(window.locator('.message-user')).toHaveCount(0);
+    await main.press('Shift+F10');
+    await contextMenu.choose('Save conversation debug dump…');
+    await expect
+      .poll(async () =>
+        readFile(debugPath, 'utf8')
+          .then((text): unknown => JSON.parse(text))
+          .catch(() => undefined),
+      )
+      .toMatchObject({
+        environment: 'cloud',
+        counts: { rawMessages: 2, renderedMessages: 1, hiddenRows: 1 },
+        hiddenRows: [{ uuid: 'main-chat-monitor', reason: 'task-notification' }],
+      });
     await composer.fill('Send to Main Chat');
     await pinnedHistory.click();
     await expect(composer).toHaveValue('');
@@ -2296,7 +2322,9 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
         await main.click();
         await expect(window.getByText('Say hello in Main Chat.', { exact: true })).toBeVisible();
         await main.click({ button: 'right' });
-        await expect.poll(contextMenu.labels).toEqual(['Hide Main Chat']);
+        await expect
+          .poll(contextMenu.labels)
+          .toEqual(['Hide Main Chat', 'Save conversation debug dump…']);
         await contextMenu.choose('Hide Main Chat');
         await expect(main).toHaveCount(0);
         await lyra.click();

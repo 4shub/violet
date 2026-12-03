@@ -19,6 +19,8 @@ Violet starts a bundled Letta Code App Server and uses the same local agent stor
 
 Open a pull request with a short summary and the checks you ran. Include a screenshot for visible UI changes. For a bug report, include your operating system version, steps to reproduce, and what you expected to happen. Remove API keys and private conversation data from screenshots and logs.
 
+For transcript bugs, right-click the affected conversation (or Main Chat) in the sidebar and choose **Save conversation debug dump…**. The JSON compares the latest saved history page (up to 100 messages), SDK transcript rows, and the messages Violet passes to the renderer. It includes reasons for hidden rows. Embedded image payloads are omitted, but messages and tool output can contain private information. Review the file before sharing it.
+
 ## Desktop releases
 
 Run the [Desktop Release workflow](https://github.com/4shub/violet/actions/workflows/release.yml) manually to preview ZIPs for Apple Silicon, Intel Mac, and Windows x64. The workflow verifies each archive and runs the desktop tests against the extracted app.

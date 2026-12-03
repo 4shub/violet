@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { Message } from '../../shared/chat';
-import { ActivityGroup, groupMessages, type MessageGroup } from './Transcript';
+import { ActivityGroup, ChatMessage, groupMessages, type MessageGroup } from './Transcript';
 
 describe('groupMessages', () => {
   it('merges interleaved thinking and tool calls into one activity group', () => {
@@ -157,5 +157,38 @@ describe('ActivityGroup', () => {
     );
     expect(afterToolWhileWaiting).toContain('activity-shimmer');
     expect(afterToolWhileWaiting).toContain('Thinking…');
+  });
+});
+
+describe('ChatMessage', () => {
+  const agent = { id: 'agent-1', name: 'Violet Developer' };
+
+  it('never renders an empty You bubble for image-only or blank user messages', () => {
+    const imageOnly = renderToStaticMarkup(
+      <ChatMessage
+        message={{
+          id: 'u1',
+          role: 'user',
+          text: '',
+          images: [{ name: 'shot.png', url: 'data:image/png;base64,AQID' }],
+        }}
+        agent={agent}
+        expanded={new Set()}
+        onToggle={vi.fn()}
+      />,
+    );
+    expect(imageOnly).toContain('aria-label="Attached images"');
+    expect(imageOnly).not.toContain('message-user');
+    expect(imageOnly).not.toContain('>You<');
+
+    const blank = renderToStaticMarkup(
+      <ChatMessage
+        message={{ id: 'u2', role: 'user', text: '   ' }}
+        agent={agent}
+        expanded={new Set()}
+        onToggle={vi.fn()}
+      />,
+    );
+    expect(blank).toBe('');
   });
 });
