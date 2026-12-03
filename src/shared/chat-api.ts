@@ -38,6 +38,8 @@ export function createChatApi(
     changeSchedule: (agentId, scheduleId, action, scheduledFor) =>
       invoke(channels.changeSchedule, agentId, scheduleId, action, scheduledFor),
     listMessages: (conversationId) => invoke(channels.messages, conversationId),
+    saveConversationDebugDump: (conversationId) =>
+      invoke(channels.saveConversationDebugDump, conversationId),
     listModels: () => invoke(channels.models),
     getSubscriptionUsage: (providerName) => invoke(channels.subscriptionUsage, providerName),
     listModelCatalog: () => invoke(channels.modelCatalog),

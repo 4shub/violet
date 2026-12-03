@@ -1074,8 +1074,25 @@ function Workspace({
           label={`Actions for ${menuConversation.title}`}
           target={conversationMenu.target}
           actions={(() => {
+            const saveDump = api.saveConversationDebugDump;
+            const debugActions: ContextMenuAction[] = saveDump
+              ? [
+                  {
+                    label: 'Save conversation debug dump…',
+                    onSelect: () => {
+                      setConversationError(undefined);
+                      void saveDump(menuConversation.id).catch((error: unknown) =>
+                        setConversationError({ agentId: agent.id, message: describeError(error) }),
+                      );
+                    },
+                  },
+                ]
+              : [];
             if (menuConversation.main) {
-              return [{ label: 'Hide Main Chat', onSelect: () => toggleMainChat(agent.id) }];
+              return [
+                { label: 'Hide Main Chat', onSelect: () => toggleMainChat(agent.id) },
+                ...debugActions,
+              ];
             }
             const actions: ContextMenuAction[] = [
               {
@@ -1109,7 +1126,7 @@ function Workspace({
                 ],
               });
             }
-            return actions;
+            return [...actions, ...debugActions];
           })()}
           onClose={() =>
             setConversationMenu((open) => (open === conversationMenu ? undefined : open))

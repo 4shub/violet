@@ -101,7 +101,7 @@ function ToolCall({
 const skillContent =
   /^<skill_content\s+name="([^"]+)"\s*>([\s\S]*?)<\/skill_content>(?:[ \t]*\r?\n)*/;
 
-function ChatMessage({
+export function ChatMessage({
   message,
   agent,
   expanded,
@@ -141,7 +141,7 @@ function ChatMessage({
     <>
       {cards}
       {role === 'user' && message.images && <MessageImages images={message.images} />}
-      {(!cards.length || text.trim()) && (
+      {Boolean(text.trim()) && (
         <article className={`message message-${role}`}>
           {role === 'assistant' && <Avatar agent={agent} small />}
           <div>
@@ -246,10 +246,78 @@ export function groupMessages(messages: readonly Message[]) {
   const groups: MessageGroup[] = [];
   for (const message of messages) {
     const last = groups.at(-1);
-    if (last && isActivity(message) && isActivity(last[0])) last.push(message);
+    if (
+      last &&
+      ((isActivity(message) && isActivity(last[0])) ||
+        (message.role === 'notification' && last[0].role === 'notification'))
+    )
+      last.push(message);
     else groups.push([message]);
   }
   return groups;
+}
+
+export function NotificationGroup({
+  group,
+  expanded,
+  onToggle,
+}: {
+  group: MessageGroup;
+  expanded: ReadonlySet<string>;
+  onToggle: (key: string, open: boolean) => void;
+}) {
+  const notifications = group.filter((message) => message.role === 'notification');
+  const first = notifications[0];
+  if (!first) return null;
+  const source = notifications.every((message) => message.source === first.source)
+    ? first.source
+    : undefined;
+  const label =
+    notifications.length === 1 ? 'Notification' : `${notifications.length} notifications`;
+  return (
+    <ActivityDisclosure
+      className="transcript-notifications"
+      expanded={expanded.has(first.id)}
+      onToggle={(open) => onToggle(first.id, open)}
+      label={
+        <>
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.25"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M6.5 13.2a1.6 1.6 0 0 0 3 0M4.5 6a3.5 3.5 0 0 1 7 0c0 2 .5 3.5 1.5 4.5H3C4 9.5 4.5 8 4.5 6Z" />
+          </svg>
+          <span>
+            {label}
+            {source ? ` from ${source}` : ''}
+          </span>
+        </>
+      }
+    >
+      <ol>
+        {notifications.map((notification) => (
+          <li key={notification.id}>
+            {!source && notification.source && <small>{notification.source}</small>}
+            {notification.detail && notification.detail !== notification.summary ? (
+              <details>
+                <summary>{notification.summary}</summary>
+                <pre>{notification.detail}</pre>
+              </details>
+            ) : (
+              notification.summary
+            )}
+          </li>
+        ))}
+      </ol>
+    </ActivityDisclosure>
+  );
 }
 
 export function ActivityGroup({
@@ -417,6 +485,8 @@ function MessageWindow({
                     expanded={expanded}
                     onToggle={onToggle}
                   />
+                ) : role === 'notification' ? (
+                  <NotificationGroup group={group} expanded={expanded} onToggle={onToggle} />
                 ) : role === 'question' ? (
                   <article className="message message-question">
                     <Avatar agent={agent} small />

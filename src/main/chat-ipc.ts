@@ -15,13 +15,11 @@ import type {
 } from '@letta-ai/letta-agent-sdk';
 import type { AppServerClient } from '@letta-ai/letta-code/app-server-client';
 import {
-  parseAskUserQuestionNotif,
-  parseAskUserQuestionReceipt,
   prepareAskUserQuestionNotif,
   type AskUserQuestionResponse,
 } from '@letta-ai/letta-code/ask-user-question';
 import { randomUUID } from 'node:crypto';
-import { realpath, stat } from 'node:fs/promises';
+import { realpath, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import {
   channels,
@@ -37,7 +35,6 @@ import {
   type ConnectedProvider,
   type Conversation,
   type Message,
-  type MessageImage,
   type MessageTiming,
   type ModelCatalog,
   type ProviderOption,
@@ -70,6 +67,7 @@ import { listCloudMemory, listCloudMemoryHistory, listMemory, listMemoryHistory 
 import { listConversationPins, setConversationPin } from './conversation-pins';
 import { createProjectStore } from './projects';
 import { changeSchedule, deleteSchedule, listSchedules, saveSchedule } from './schedules';
+import { buildConversationDebugDump, buildTranscript, transcript } from './transcript';
 import { TurnQueue } from './turn-queue';
 
 const chatGptProviderId = 'openai-codex-oauth';
@@ -97,60 +95,6 @@ function conversationSummary(conversation: LettaConversation): Conversation {
 function isUntitledConversation(conversation: LettaConversation) {
   const title = conversation.summary?.trim();
   return !title || title === 'New chat';
-}
-
-function transcript(
-  rows: readonly TranscriptRow[],
-  timing: (row: TranscriptRow) => MessageTiming | undefined,
-  imagesById?: ReadonlyMap<string, MessageImage[] | undefined>,
-): Message[] {
-  const responses = new Map<string, AskUserQuestionResponse>();
-  const messages = rows.flatMap((row): Message[] => {
-    if (row.kind === 'tool_call') {
-      if (row.toolName === 'AskUserQuestion' && row.result && !row.result.isError) {
-        const request = parseAskUserQuestionReceipt(row.result.content);
-        if (request?.toolCallId === row.toolCallId) {
-          return [{ id: row.key, role: 'question', request }];
-        }
-      }
-      return [
-        {
-          id: row.key,
-          ...timing(row),
-          role: 'tool',
-          name: row.toolName === '?' ? 'Tool call' : row.toolName,
-          argumentsText: row.argumentsComplete
-            ? JSON.stringify(row.toolInput, null, 2)
-            : row.rawArguments,
-          argumentsComplete: row.argumentsComplete,
-          result: row.result,
-        },
-      ];
-    }
-    // Letta prepends harness context to the first stored user message.
-    const text =
-      row.kind === 'user'
-        ? row.text
-            .replace(/^(?:\s*<system-reminder>[\s\S]*?<\/system-reminder>)+\s*/, '')
-            .replace(
-              /<task-notification>(?:(?!<task-notification>)[\s\S])*?<\/task-notification>/g,
-              (notification) => {
-                const parsed = parseAskUserQuestionNotif(notification);
-                for (const response of parsed) responses.set(response.toolCallId, response);
-                return parsed.length ? '' : notification;
-              },
-            )
-        : row.text;
-    const images = row.kind === 'user' && row.uuid ? imagesById?.get(row.uuid) : undefined;
-    return text.trim() || images?.length
-      ? [{ id: row.key, ...timing(row), role: row.kind, text, ...(images ? { images } : {}) }]
-      : [];
-  });
-  return messages.map((message) =>
-    message.role === 'question'
-      ? { ...message, response: responses.get(message.request.toolCallId) }
-      : message,
-  );
 }
 
 function markQuestionAnswered(messages: Message[], response: AskUserQuestionResponse) {
@@ -402,8 +346,9 @@ export function registerChatIpc(
       const time = id ? dates.get(id) : undefined;
       return Number.isFinite(time) ? time : undefined;
     }
-    const messages = transcript(
-      createTranscriptAccumulator().rebase(page, { order: 'desc' }),
+    const rows = createTranscriptAccumulator().rebase(page, { order: 'desc' });
+    const { messages, hiddenRows } = buildTranscript(
+      rows,
       (row) => {
         const live = liveTimings?.get(row.key);
         return {
@@ -415,7 +360,13 @@ export function registerChatIpc(
       },
       imagesById,
     );
-    return { messages, lastMessageAt: page.messages[0]?.date ?? null };
+    return {
+      page,
+      rows,
+      messages,
+      hiddenRows,
+      lastMessageAt: page.messages[0]?.date ?? null,
+    };
   }
 
   async function listAgents(
@@ -877,6 +828,49 @@ export function registerChatIpc(
     async (_sender, client, workspaceId, conversationId) =>
       (await history(client, readId(conversationId), undefined, workspaceId)).messages,
   );
+  handleWorkspace(
+    channels.saveConversationDebugDump,
+    async (sender, client, workspaceId, rawConversationId) => {
+      const conversationId = readId(rawConversationId);
+      const window = BrowserWindow.fromWebContents(sender);
+      if (!window) throw new Error('Couldn’t open the save dialog.');
+      const { response } = await dialog.showMessageBox(window, {
+        type: 'warning',
+        message: 'Export conversation debug dump?',
+        detail:
+          'This file contains recent chat messages, tool output, and internal notifications. It is saved locally. Review it for private information before sharing.',
+        buttons: ['Cancel', 'Continue'],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      if (response !== 1) return;
+      const result = await dialog.showSaveDialog(window, {
+        title: 'Save conversation debug dump',
+        defaultPath: 'violet-conversation-debug.json',
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+      });
+      if (result.canceled || !result.filePath) return;
+      const { page, rows, messages, hiddenRows, lastMessageAt } = await history(
+        client,
+        conversationId,
+        undefined,
+        workspaceId,
+      );
+      const dump = buildConversationDebugDump({
+        appVersion: app.getVersion(),
+        platform: process.platform,
+        electronVersion: process.versions.electron,
+        environment: workspaceId ? 'cloud' : 'local',
+        conversationId,
+        lastMessageAt,
+        rawMessages: page.messages,
+        transcriptRows: rows,
+        renderedMessages: messages,
+        hiddenRows,
+      });
+      await writeFile(result.filePath, JSON.stringify(dump, null, 2) + '\n', { mode: 0o600 });
+    },
+  );
   handle(channels.schedules, (_sender, rawAgentId) => {
     const agentId = readId(rawAgentId);
     return runtime.withAppServer((client) => listSchedules(client, agentId));
@@ -1068,13 +1062,28 @@ export function registerChatIpc(
                 accumulator.reset();
                 lastRows = undefined;
                 const userMessage = delta.message;
+                const replacement =
+                  'text' in userMessage && userMessage.text.includes('<task-notification>')
+                    ? transcript(
+                        [
+                          {
+                            kind: 'user',
+                            key: userMessage.id,
+                            uuid: userMessage.id,
+                            text: userMessage.text,
+                          },
+                        ],
+                        () => ({ startedAt: userMessage.startedAt }),
+                        new Map([[userMessage.id, userMessage.images]]),
+                      )
+                    : [userMessage];
                 // Output can arrive before the user echo. If we've already
                 // shown a queue fallback, replace it in place rather than append.
                 committedMessages = committedMessages.some(({ id }) => id === userMessage.id)
-                  ? committedMessages.map((message) =>
-                      message.id === userMessage.id ? userMessage : message,
+                  ? committedMessages.flatMap((message) =>
+                      message.id === userMessage.id ? replacement : [message],
                     )
-                  : [...committedMessages, userMessage];
+                  : [...committedMessages, ...replacement];
                 messages = committedMessages;
                 publish(true);
                 continue;
