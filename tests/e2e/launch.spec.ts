@@ -2303,9 +2303,36 @@ test('switches agents, creates a chat, and keeps the streamed reply in history',
       await atlas.click();
       await expect(renamed).toBeVisible();
       await renamed.hover();
-      await conversations
-        .getByRole('button', { name: 'Archive Travel plans', exact: true })
-        .click();
+      const archive = conversations.getByRole('button', {
+        name: 'Archive Travel plans',
+        exact: true,
+      });
+      const cancelArchive = conversations.getByRole('button', {
+        name: 'Cancel archive Travel plans',
+        exact: true,
+      });
+      const confirmArchive = conversations.getByRole('button', {
+        name: 'Confirm archive Travel plans',
+        exact: true,
+      });
+      await archive.click();
+      await expect(renamed).toBeVisible();
+      await expect(confirmArchive).toBeVisible();
+      await expect(cancelArchive).toBeFocused();
+      await cancelArchive.click();
+      await expect(confirmArchive).toHaveCount(0);
+      await expect(renamed).toBeVisible();
+      await archive.press('Enter');
+      await cancelArchive.press('Shift+Tab');
+      await expect(confirmArchive).toBeFocused();
+      await confirmArchive.press('Escape');
+      await expect(archive).toBeFocused();
+      await expect(confirmArchive).toHaveCount(0);
+      await archive.click();
+      await renamed.click();
+      await expect(confirmArchive).toHaveCount(0);
+      await archive.click();
+      await confirmArchive.click();
       await expect(renamed).toHaveCount(0);
       await expect(window.getByRole('heading', { name: 'Travel plans', exact: true })).toHaveCount(
         0,

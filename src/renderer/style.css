@@ -1926,6 +1926,32 @@ ul {
 .conversation-row-actions button:disabled {
   opacity: 0.45;
 }
+.conversation-row-actions[data-confirming] button {
+  border: 1px solid var(--color-border);
+  color: var(--color-text);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-archive-confirm);
+}
+.conversation-row-actions[data-confirming] button:hover:not(:disabled) {
+  background: var(--color-hover);
+}
+.conversation-row-actions[data-confirming] button:first-child {
+  color: var(--color-accent-text);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .conversation-row-actions[data-confirming] button {
+    animation: archive-confirm-pop var(--archive-confirm-pop-duration) ease-out both;
+  }
+  @keyframes archive-confirm-pop {
+    from {
+      opacity: 0;
+      transform: scale(0.75);
+    }
+    65% {
+      transform: scale(1.08);
+    }
+  }
+}
 .conversation-list .selection-list > li:is(:hover, :focus-within) > .conversation-row-actions {
   opacity: 1;
   pointer-events: auto;
