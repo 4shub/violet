@@ -1953,6 +1953,9 @@ ul {
   white-space: nowrap;
 }
 .conversation-date {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--color-muted);
   font-size: var(--font-size-label);
   white-space: nowrap;
@@ -1963,8 +1966,6 @@ ul {
   > .selection-row-button:has(.conversation-spinner)
   .conversation-date {
   max-width: calc(100% - 18px);
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .conversation-spinner {
   position: absolute;
@@ -3132,16 +3133,5 @@ span.activity-shimmer {
   }
   .sidebar-header {
     padding-inline: 11px;
-  }
-  .conversation-date {
-    display: none;
-  }
-}
-@media (max-width: 700px) and (hover: hover) {
-  .conversation-list
-    .selection-list
-    > li:not(:hover, :focus-within)
-    > .selection-row-button:has(.conversation-spinner) {
-    padding-inline-end: 28px;
   }
 }
