@@ -274,7 +274,8 @@ export interface TurnUpdate {
 }
 
 export interface TurnResult {
-  messages: Message[];
+  /** Null when stopped before history loaded; keep the renderer’s pre-send messages. */
+  messages: Message[] | null;
   conversation?: Conversation;
   error?: string;
 }
