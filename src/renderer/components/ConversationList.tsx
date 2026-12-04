@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { Conversation, ConversationAction } from '../../shared/chat';
 import type { Project, SidebarDisplay } from '../../shared/projects';
 import type { ContextMenuTarget } from './ContextMenu';
@@ -18,6 +18,99 @@ function PinIcon() {
     >
       <path d="m10 2 4 4-2 1-2 3v2L4 6h2l3-2 1-2ZM7 9l-4 4" />
     </svg>
+  );
+}
+
+function ArchiveActionIcon({ action }: { action: 'archive' | 'confirm' | 'cancel' }) {
+  const paths = {
+    archive: 'M3 6v7h10V6M2 3h12v3H2zm4 5h4',
+    confirm: 'm3.5 8 3 3L12.5 5',
+    cancel: 'm4.5 4.5 7 7m0-7-7 7',
+  };
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={paths[action]} />
+    </svg>
+  );
+}
+
+function ConversationRowActions({
+  item,
+  changing,
+  busy,
+  onAction,
+}: {
+  item: Conversation;
+  changing: boolean;
+  busy: boolean;
+  onAction: (id: string, action: ConversationAction) => void;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const archiveButton = useRef<HTMLButtonElement>(null);
+  const pinAction = item.pinned ? 'unpin' : 'pin';
+  return (
+    <div
+      className="conversation-row-actions"
+      data-confirming={confirming ? 'true' : undefined}
+      role="group"
+      aria-label={confirming ? `Archive ${item.title}?` : undefined}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setConfirming(false);
+      }}
+      onKeyDown={(event) => {
+        if (!confirming || event.key !== 'Escape') return;
+        event.preventDefault();
+        event.stopPropagation();
+        setConfirming(false);
+        archiveButton.current?.focus();
+      }}
+    >
+      <button
+        type="button"
+        disabled={changing || (confirming && busy)}
+        aria-label={
+          confirming
+            ? `Confirm archive ${item.title}`
+            : `${item.pinned ? 'Unpin' : 'Pin'} ${item.title}`
+        }
+        title={
+          confirming ? 'Confirm archive' : item.pinned ? 'Unpin conversation' : 'Pin conversation'
+        }
+        onClick={() => {
+          setConfirming(false);
+          onAction(item.id, confirming ? 'archive' : pinAction);
+        }}
+      >
+        {confirming ? <ArchiveActionIcon action="confirm" /> : <PinIcon />}
+      </button>
+      <button
+        ref={archiveButton}
+        type="button"
+        disabled={!confirming && (changing || busy)}
+        aria-label={confirming ? `Cancel archive ${item.title}` : `Archive ${item.title}`}
+        title={
+          confirming
+            ? 'Cancel archive'
+            : busy
+              ? 'Wait for the response to finish'
+              : 'Archive conversation'
+        }
+        onClick={(event) => {
+          event.currentTarget.focus();
+          setConfirming(!confirming);
+        }}
+      >
+        <ArchiveActionIcon action={confirming ? 'cancel' : 'archive'} />
+      </button>
+    </div>
   );
 }
 
@@ -258,36 +351,7 @@ export function ConversationList({
             </button>
           </div>
         ) : (
-          <div className="conversation-row-actions">
-            <button
-              type="button"
-              disabled={changing}
-              aria-label={`${item.pinned ? 'Unpin' : 'Pin'} ${item.title}`}
-              title={item.pinned ? 'Unpin conversation' : 'Pin conversation'}
-              onClick={() => onAction(item.id, item.pinned ? 'unpin' : 'pin')}
-            >
-              <PinIcon />
-            </button>
-            <button
-              type="button"
-              disabled={changing || isBusy(item.id)}
-              aria-label={`Archive ${item.title}`}
-              title={isBusy(item.id) ? 'Wait for the response to finish' : 'Archive conversation'}
-              onClick={() => onAction(item.id, 'archive')}
-            >
-              <svg
-                viewBox="0 0 16 16"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M3 6v7h10V6M2 3h12v3H2zm4 5h4" />
-              </svg>
-            </button>
-          </div>
+          <ConversationRowActions item={item} changing={changing} busy={busy} onAction={onAction} />
         )}
       </li>
     );

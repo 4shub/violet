@@ -58,6 +58,7 @@
   --rail-indicator-duration: 140ms;
   --rail-activity-cycle: 1.2s;
   --conversation-spinner-duration: 0.8s;
+  --archive-confirm-pop-duration: 180ms;
   --skeleton-pulse-duration: 1s;
   --conversation-width: 266px;
   --compact-rail-width: 52px;
@@ -100,6 +101,7 @@
   --radius-large: 12px;
   --radius-window: 20px;
   --shadow-workspace: 0 0 8px #00000014;
+  --shadow-archive-confirm: 0 2px 6px #0003;
   --radius-avatar: 11px;
   --avatar-corner-shape: squircle;
   --radius-round: 50%;
