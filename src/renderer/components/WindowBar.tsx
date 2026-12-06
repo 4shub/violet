@@ -1,4 +1,4 @@
-import type { Agent, ConnectionType, Environment } from '../../shared/chat';
+import type { Agent, CloudApiKeyProfile, ConnectionType, Environment } from '../../shared/chat';
 import { Avatar } from './Avatar';
 import { EnvironmentPicker } from './EnvironmentPicker';
 
@@ -12,6 +12,8 @@ export function WindowBar({
   sidebarsLocked = false,
   connectionType,
   environment,
+  cloudProfiles,
+  cloudWorkspaceId,
   onSelectEnvironment,
   onConfigureLetta,
   onBack,
@@ -27,7 +29,9 @@ export function WindowBar({
   sidebarsLocked?: boolean;
   connectionType: ConnectionType;
   environment: Environment;
-  onSelectEnvironment: (environment: Environment) => void;
+  cloudProfiles?: CloudApiKeyProfile[];
+  cloudWorkspaceId?: string;
+  onSelectEnvironment: (environment: Environment, workspaceId?: string) => void;
   onConfigureLetta: () => void;
   onBack: () => void;
   onForward: () => void;
@@ -91,6 +95,8 @@ export function WindowBar({
       <EnvironmentPicker
         connectionType={connectionType}
         environment={environment}
+        cloudProfiles={cloudProfiles}
+        cloudWorkspaceId={cloudWorkspaceId}
         onSelect={onSelectEnvironment}
         onConfigure={onConfigureLetta}
       />

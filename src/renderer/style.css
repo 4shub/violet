@@ -245,6 +245,12 @@ ul {
 .environment-pill:hover {
   background: var(--color-border);
 }
+.environment-pill span {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .environment-icon {
   flex: none;
   width: 16px;
@@ -254,6 +260,8 @@ ul {
   inset: auto;
   position-area: bottom span-left;
   width: min(285px, calc(100vw - 24px));
+  max-height: min(480px, calc(100dvh - 60px));
+  overflow-y: auto;
   margin: 6px 0;
   padding: 4px;
   color: var(--color-text);
@@ -280,7 +288,9 @@ ul {
 .environment-option-copy {
   display: grid;
   flex: 1;
+  min-width: 0;
   gap: 2px;
+  overflow-wrap: anywhere;
 }
 .environment-option-copy small,
 .environment-option:disabled {
@@ -1395,6 +1405,53 @@ ul {
   margin-bottom: 12px;
   color: var(--color-muted);
 }
+.cloud-key-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.app-dialog .cloud-key-header h2 {
+  margin: 0;
+}
+.cloud-key-icon-action {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: var(--color-muted);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-small);
+  font-size: var(--font-size-heading);
+}
+.cloud-key-icon-action:hover:not(:disabled) {
+  color: var(--color-text);
+  background: var(--color-hover);
+}
+.cloud-key-icon-action:disabled {
+  opacity: 0.55;
+}
+.cloud-key-options {
+  width: max-content;
+  max-width: calc(100vw - 24px);
+}
+.cloud-key-profiles {
+  display: grid;
+  gap: 8px;
+}
+.cloud-key-profile {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+.cloud-key-add {
+  justify-self: end;
+}
 :is(.cloud-api-key-field, .conversation-title-field) {
   display: grid;
   gap: 6px;
@@ -2347,10 +2404,12 @@ ul {
 .message-activity > summary {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--activity-label-gap);
+}
+:is(.message-activity, .tool-call) > summary {
   list-style: none;
 }
-.message-activity > summary::-webkit-details-marker {
+:is(.message-activity, .tool-call) > summary::-webkit-details-marker {
   display: none;
 }
 .activity-ring {
@@ -2364,8 +2423,39 @@ ul {
   border: 1px solid currentColor;
   border-radius: 50%;
 }
-.message-activity[open] > summary > .activity-ring {
-  border-width: calc(var(--activity-ring-size) / 2);
+.activity-ring::before {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  background: currentColor;
+  transform: scale(0);
+  content: '';
+}
+.message-activity[open] > summary > .activity-ring::before,
+.message-activity > summary:is(:hover, :focus-visible) > .activity-ring::before {
+  transform: scale(1);
+}
+@media (forced-colors: active) {
+  .activity-ring::before {
+    background: CanvasText;
+    forced-color-adjust: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .activity-ring::before {
+    transition: transform var(--activity-ring-fill-duration) ease-out;
+  }
+  :is(.message-activity, .tool-call)::details-content {
+    block-size: 0;
+    overflow: clip;
+    interpolate-size: allow-keywords;
+    transition:
+      block-size var(--activity-disclosure-duration) ease-out,
+      content-visibility var(--activity-disclosure-duration) allow-discrete;
+  }
+  :is(.message-activity, .tool-call)[open]::details-content {
+    block-size: auto;
+  }
 }
 span.activity-shimmer {
   display: inline-block;
@@ -2378,9 +2468,6 @@ span.activity-shimmer {
   white-space: pre;
 }
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  .activity-ring {
-    transition: border-width var(--activity-ring-fill-duration) ease-out;
-  }
   .message-activity > summary:has(> .activity-shimmer) > .activity-ring::after {
     position: absolute;
     inset: 0;
@@ -2393,7 +2480,8 @@ span.activity-shimmer {
     --activity-pulse-start-scale: 0.2;
     --activity-pulse-end-scale: 1;
   }
-  .message-activity[open] > summary > .activity-ring::after {
+  .message-activity[open] > summary > .activity-ring::after,
+  .message-activity > summary:is(:hover, :focus-visible) > .activity-ring::after {
     visibility: hidden;
   }
   .activity-shimmer {
@@ -2433,11 +2521,11 @@ span.activity-shimmer {
 }
 :is(.tool-call, .skill-card) {
   min-width: 0;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-medium);
 }
 .skill-card {
   margin-inline-start: calc(var(--avatar-size-small) + 10px);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-medium);
   font-size: var(--font-size-detail);
 }
 .skill-card + :is(.skill-card, .message) {
@@ -2448,10 +2536,16 @@ span.activity-shimmer {
   overflow-wrap: anywhere;
 }
 :is(.tool-call, .skill-card) > summary {
-  padding: 5px 8px;
   color: var(--color-muted);
 }
-:is(.message-activity, .skill-card) summary:focus-visible {
+.skill-card > summary {
+  padding: 5px 8px;
+}
+.tool-call > summary:is(:hover, :focus-visible) {
+  color: var(--color-text);
+  text-decoration: underline;
+}
+:is(.message-activity, .tool-call, .skill-card) > summary:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
   border-radius: var(--radius-medium);
@@ -2466,18 +2560,20 @@ span.activity-shimmer {
 .message-activity > .message-activity-body {
   display: grid;
   gap: 6px;
-  margin: 6px 0 0 4px;
-  padding-inline-start: 12px;
-  border-inline-start: 1px solid var(--color-border);
+  padding-block-start: var(--activity-label-gap);
+  padding-inline-start: calc(var(--activity-ring-size) + var(--activity-label-gap));
   color: var(--color-text);
 }
-:is(.tool-call, .skill-card) > .message-activity-body {
+.tool-call > .message-activity-body {
+  padding-block-start: var(--activity-label-gap);
+  color: var(--color-text);
+}
+.skill-card > .message-activity-body {
   padding: 8px 10px 10px;
   border-top: 1px solid var(--color-border);
   color: var(--color-text);
 }
-.message-activity-body > p,
-.tool-call .message-activity-body > p {
+.message-activity-body > p {
   color: var(--color-muted);
   font-weight: var(--font-weight-semibold);
 }
