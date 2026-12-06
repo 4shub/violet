@@ -5,6 +5,7 @@ import type {
   ChatApi,
   CloudAccountChange,
   CloudAccountStatus,
+  CloudApiKeyProfile,
   ConnectionType,
   Conversation,
   ConversationAction,
@@ -90,16 +91,18 @@ export function App({ api = chat }: { api?: ChatApi }) {
     setUpdatedCloudAccount(updated);
     if ('connectionType' in change) {
       if (change.connectionType !== 'Local' && !updated.hasApiKey) setKeyPrompt(true);
-    } else if ('apiKey' in change && change.apiKey === null) {
+    } else if (!updated.hasApiKey) {
       setKeyPromptDismissed(true);
     }
   }
 
-  function selectEnvironment(next: Environment) {
+  function selectEnvironment(next: Environment, workspaceId?: string) {
     setEnvironmentError('');
-    if (next === 'cloud' && !cloudId) setKeyPrompt(true);
+    if (next === 'cloud' && !workspaceId && !cloudId) setKeyPrompt(true);
     else {
-      void updateAccount({ preferredEnvironment: next }).then(
+      void updateAccount(
+        workspaceId ? { selectWorkspaceId: workspaceId } : { preferredEnvironment: next },
+      ).then(
         () => setSettingsTab(undefined),
         (error: unknown) => setEnvironmentError(describeError(error)),
       );
@@ -115,6 +118,8 @@ export function App({ api = chat }: { api?: ChatApi }) {
         api={workspaceApi}
         environment={environment}
         connectionType={connectionType}
+        cloudProfiles={account?.multipleApiKeys ? account.apiKeys : undefined}
+        cloudWorkspaceId={cloudId}
         onSelectEnvironment={selectEnvironment}
         settingsTab={settingsTab}
         setSettingsTab={setSettingsTab}
@@ -134,9 +139,9 @@ export function App({ api = chat }: { api?: ChatApi }) {
           promptForKey && (
             <CloudApiKeyDialog
               prompt
-              hasApiKey={false}
-              onSave={async (apiKey) => {
-                await updateAccount({ apiKey, selectCloud: true });
+              account={account}
+              onSave={async (change) => {
+                await updateAccount(change);
                 setKeyPrompt(false);
                 setSettingsTab(undefined);
               }}
@@ -163,6 +168,8 @@ function Workspace({
   api,
   environment,
   connectionType,
+  cloudProfiles,
+  cloudWorkspaceId,
   onSelectEnvironment,
   settingsTab,
   setSettingsTab,
@@ -176,7 +183,9 @@ function Workspace({
   api: ChatApi;
   environment: Environment;
   connectionType: ConnectionType;
-  onSelectEnvironment: (environment: Environment) => void;
+  cloudProfiles?: CloudApiKeyProfile[];
+  cloudWorkspaceId?: string;
+  onSelectEnvironment: (environment: Environment, workspaceId?: string) => void;
   settingsTab: SettingsTab | undefined;
   setSettingsTab: React.Dispatch<React.SetStateAction<SettingsTab | undefined>>;
   generalSettings: React.ReactNode;
@@ -686,6 +695,8 @@ function Workspace({
         sidebarsLocked={settingsOpen}
         connectionType={connectionType}
         environment={environment}
+        cloudProfiles={cloudProfiles}
+        cloudWorkspaceId={cloudWorkspaceId}
         onSelectEnvironment={onSelectEnvironment}
         onConfigureLetta={() => {
           navigationRevision.current += 1;

@@ -340,9 +340,44 @@ export function createDemoChat(scenario: Scenario): ChatApi {
         }
       } else if ('preferredEnvironment' in change) {
         cloudAccount.preferredEnvironment = change.preferredEnvironment;
+      } else if ('selectWorkspaceId' in change) {
+        cloudAccount.workspaceId = change.selectWorkspaceId;
+        cloudAccount.preferredEnvironment = 'cloud';
+      } else if ('multipleApiKeys' in change) {
+        cloudAccount.multipleApiKeys = change.multipleApiKeys;
+        if (change.multipleApiKeys) {
+          cloudAccount.apiKeys = change.apiKeys.map(({ name, workspaceId }) => ({
+            name,
+            workspaceId: workspaceId ?? crypto.randomUUID(),
+          }));
+          cloudAccount.workspaceId =
+            cloudAccount.apiKeys.find(({ workspaceId }) => workspaceId === cloudAccount.workspaceId)
+              ?.workspaceId ?? cloudAccount.apiKeys[0]?.workspaceId;
+          cloudAccount.hasApiKey = Boolean(cloudAccount.workspaceId);
+          if (change.selectCloud && cloudAccount.hasApiKey) {
+            cloudAccount.preferredEnvironment = 'cloud';
+          } else if (!cloudAccount.hasApiKey && cloudAccount.connectionType === 'Both') {
+            cloudAccount.preferredEnvironment = 'local';
+          }
+        }
       } else {
+        const previousId = cloudAccount.workspaceId;
         cloudAccount.hasApiKey = Boolean(change.apiKey?.trim());
-        cloudAccount.workspaceId = cloudAccount.hasApiKey ? 'demo-cloud' : undefined;
+        cloudAccount.workspaceId = cloudAccount.hasApiKey
+          ? (previousId ?? 'demo-cloud')
+          : undefined;
+        if (cloudAccount.workspaceId) {
+          if (!cloudAccount.apiKeys?.some(({ workspaceId }) => workspaceId === previousId)) {
+            cloudAccount.apiKeys = [
+              ...(cloudAccount.apiKeys ?? []),
+              { name: 'Cloud', workspaceId: cloudAccount.workspaceId },
+            ];
+          }
+        } else {
+          cloudAccount.apiKeys = cloudAccount.apiKeys?.filter(
+            ({ workspaceId }) => workspaceId !== previousId,
+          );
+        }
         if (change.apiKey === null && cloudAccount.connectionType === 'Both') {
           cloudAccount.preferredEnvironment = 'local';
         } else if (change.selectCloud && cloudAccount.hasApiKey) {
