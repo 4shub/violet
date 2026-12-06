@@ -636,7 +636,7 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
                   id: 'main-chat-monitor',
                   message_type: 'user_message',
                   content:
-                    '<task-notification>\n<task-id>monitor-fixture</task-id>\n<summary>Monitor event</summary>\n</task-notification>',
+                    '<task-notification>\n<task-id>monitor-fixture</task-id>\n<summary>Monitor event</summary>\n<result>Desktop checks passed.</result>\n</task-notification>',
                   date: '2025-12-31T23:59:59Z',
                 },
               ]);
@@ -1121,8 +1121,17 @@ test('prompts for a Cloud key, validates it, and opens the Cloud workspace', asy
     await main.click();
     await expect(window.getByText('This message belongs to Main Chat.')).toBeVisible();
     await expect(window.locator('.message-user')).toHaveCount(0);
-    await window.getByText('Notification from Monitor', { exact: true }).click();
-    await expect(window.getByText('Monitor event', { exact: true })).toBeVisible();
+    const notifications = window.locator('details.message-activity').filter({
+      has: window.getByText('Notification', { exact: true }),
+    });
+    const update = notifications.getByText('Monitor: Monitor event', { exact: true });
+    const detail = notifications.getByText('Desktop checks passed.', { exact: true });
+    await expect(update).toBeHidden();
+    await notifications.getByText('Notification', { exact: true }).click();
+    await expect(update).toBeVisible();
+    await expect(detail).toBeHidden();
+    await update.click();
+    await expect(detail).toBeVisible();
     await main.press('Shift+F10');
     await contextMenu.choose('Save conversation debug dump…');
     await expect

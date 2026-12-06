@@ -14,7 +14,15 @@ const monitorUpdates: Message[] = [
   },
 ];
 
-function Preview({ notifications }: { notifications: Message[] }) {
+function Preview({
+  notifications,
+  activity = [],
+  busy = false,
+}: {
+  notifications: Message[];
+  activity?: Message[];
+  busy?: boolean;
+}) {
   return (
     <div style={{ display: 'flex', height: 'min(540px, 100dvh)', paddingBlock: 24 }}>
       <Transcript
@@ -27,9 +35,12 @@ function Preview({ notifications }: { notifications: Message[] }) {
             text: 'Windows passed. I’m watching the macOS rerun.',
           },
           ...notifications,
-          { id: 'reply', role: 'assistant', text: 'All three platforms passed.' },
+          ...activity,
+          ...(busy
+            ? []
+            : [{ id: 'reply', role: 'assistant', text: 'All three platforms passed.' } as const]),
         ]}
-        busy={false}
+        busy={busy}
         loading={false}
         onAnswerQuestion={() => false}
       />
@@ -43,7 +54,35 @@ const meta = { title: 'Transcript/Notifications', component: Preview } satisfies
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Grouped: Story = { args: { notifications: monitorUpdates } };
+const reasoning = {
+  id: 'reasoning',
+  role: 'reasoning',
+  text: 'Check the rerun results before replying.',
+  startedAt: 1_000,
+  finishedAt: 3_000,
+} satisfies Message;
+
+export const Grouped: Story = {
+  args: {
+    notifications: monitorUpdates,
+    activity: [
+      reasoning,
+      {
+        id: 'check',
+        role: 'tool',
+        name: 'Read',
+        argumentsText: '{"file_path":"/workspace/desktop-checks.log"}',
+        argumentsComplete: true,
+        startedAt: 3_000,
+        finishedAt: 6_000,
+        result: { content: 'All checks passed.', isError: false },
+      },
+    ],
+  },
+};
+export const Thinking: Story = {
+  args: { notifications: monitorUpdates, activity: [reasoning], busy: true },
+};
 export const Single: Story = {
   args: {
     notifications: [{ id: 'single', role: 'notification', summary: 'Background task finished' }],

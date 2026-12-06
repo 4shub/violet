@@ -4,7 +4,7 @@ import type { Message } from '../../shared/chat';
 import { ActivityGroup, ChatMessage, groupMessages, type MessageGroup } from './Transcript';
 
 describe('groupMessages', () => {
-  it('groups adjacent notifications without crossing chat or activity rows', () => {
+  it('groups notifications with adjacent activity without crossing chat rows', () => {
     const notification = (id: string): Message => ({ id, role: 'notification', summary: 'Update' });
     expect(
       groupMessages([
@@ -15,7 +15,7 @@ describe('groupMessages', () => {
         { id: 'r1', role: 'reasoning', text: 'Thinking' },
         notification('n4'),
       ]).map((group) => group.map(({ id }) => id)),
-    ).toEqual([['n1', 'n2'], ['u1'], ['n3'], ['r1'], ['n4']]);
+    ).toEqual([['n1', 'n2'], ['u1'], ['n3', 'r1', 'n4']]);
   });
 
   it('merges interleaved thinking and tool calls into one activity group', () => {
@@ -40,7 +40,7 @@ describe('groupMessages', () => {
 });
 
 describe('ActivityGroup', () => {
-  it('renders interleaved thinking and tool calls inside one Worked collapsible', () => {
+  it('renders interleaved notifications, thinking, and tool calls inside one Worked collapsible', () => {
     const group: MessageGroup = [
       {
         id: 'r1',
@@ -60,20 +60,28 @@ describe('ActivityGroup', () => {
         result: { content: 'ok', isError: false },
       },
       {
+        id: 'n1',
+        role: 'notification',
+        summary: 'Job started',
+        source: 'Monitor',
+        detail: 'Running desktop checks.',
+      },
+      {
         id: 'r2',
         role: 'reasoning',
         text: 'Now search the notes.',
         startedAt: 9_000,
         finishedAt: 13_000,
       },
+      { id: 'n2', role: 'notification', summary: 'Job done', startedAt: 3_600_000 },
     ];
 
     const html = renderToStaticMarkup(
       <ActivityGroup
         group={group}
-        next={{ id: 'a1', role: 'assistant', text: 'Done.', startedAt: 13_000 }}
+        next={{ id: 'a1', role: 'assistant', text: 'Done.', startedAt: 3_601_000 }}
         busy={false}
-        expanded={new Set(['r1'])}
+        expanded={new Set(['r1', 'notification:n1'])}
         onToggle={vi.fn()}
       />,
     );
@@ -83,12 +91,39 @@ describe('ActivityGroup', () => {
       '<summary><span class="activity-ring" aria-hidden="true"></span>Worked for 12 seconds</summary>',
     );
     expect(html.indexOf('First check the file.')).toBeLessThan(html.indexOf('Read'));
-    expect(html.indexOf('Read')).toBeLessThan(html.indexOf('Now search the notes.'));
+    expect(html.indexOf('Read')).toBeLessThan(html.indexOf('Monitor: Job started'));
+    expect(html).toContain(
+      '<details class="activity-notification" open=""><summary>Monitor: Job started</summary>',
+    );
+    expect(html).toContain('<pre>Running desktop checks.</pre>');
+    expect(html.indexOf('Monitor: Job started')).toBeLessThan(
+      html.indexOf('Now search the notes.'),
+    );
   });
 
-  it('uses Thought when a completed group only has reasoning', () => {
+  it('uses the activity disclosure for a notification-only group without implying work', () => {
+    const html = renderToStaticMarkup(
+      <ActivityGroup
+        group={[
+          { id: 'n1', role: 'notification', summary: 'Job started' },
+          { id: 'n2', role: 'notification', summary: 'Job done', detail: 'Job done' },
+        ]}
+        busy={false}
+        expanded={new Set()}
+        onToggle={vi.fn()}
+      />,
+    );
+
+    expect(html).toContain('<details class="message-activity">');
+    expect(html).toContain('2 notifications</summary>');
+    expect(html).toContain('<div class="activity-notification">Job done</div>');
+    expect(html).not.toContain('<pre>');
+  });
+
+  it('uses Thought when a completed group has reasoning and notifications but no tools', () => {
     const group: MessageGroup = [
       { id: 'r1', role: 'reasoning', text: 'Just thinking.', startedAt: 1_000, finishedAt: 4_000 },
+      { id: 'n1', role: 'notification', summary: 'Job done' },
     ];
 
     const html = renderToStaticMarkup(
@@ -158,7 +193,7 @@ describe('ActivityGroup', () => {
 
     const duringTool = renderToStaticMarkup(
       <ActivityGroup
-        group={[reasoning, runningTool]}
+        group={[reasoning, runningTool, { id: 'n1', role: 'notification', summary: 'Job done' }]}
         busy
         expanded={new Set()}
         onToggle={vi.fn()}
