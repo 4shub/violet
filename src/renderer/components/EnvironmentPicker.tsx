@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import type { ConnectionType, Environment } from '../../shared/chat';
+import type { CloudApiKeyProfile, ConnectionType, Environment } from '../../shared/chat';
 
 const environments = {
   local: { name: 'Local', description: 'Self-hosted Letta agents' },
@@ -30,20 +30,31 @@ export function EnvironmentIcon({ environment }: { environment: Environment }) {
 export function EnvironmentPicker({
   connectionType,
   environment,
+  cloudProfiles,
+  cloudWorkspaceId,
   onSelect,
   onConfigure,
 }: {
   connectionType: ConnectionType;
   environment: Environment;
-  onSelect: (environment: Environment) => void;
+  cloudProfiles?: CloudApiKeyProfile[];
+  cloudWorkspaceId?: string;
+  onSelect: (environment: Environment, workspaceId?: string) => void;
   onConfigure: () => void;
 }) {
   const id = useId();
+  const label =
+    (environment === 'cloud' &&
+      cloudProfiles?.find((profile) => profile.workspaceId === cloudWorkspaceId)?.name) ||
+    environments[environment].name;
+  const cloudOptions = cloudProfiles?.length
+    ? cloudProfiles
+    : [{ name: environments.cloud.name, workspaceId: undefined }];
   return (
     <div className="environment-picker">
-      <button type="button" className="environment-pill" popoverTarget={id}>
+      <button type="button" className="environment-pill" popoverTarget={id} title={label}>
         <EnvironmentIcon environment={environment} />
-        {environments[environment].name}
+        <span>{label}</span>
       </button>
       <div
         id={id}
@@ -70,23 +81,29 @@ export function EnvironmentPicker({
           </button>
         )}
         {connectionType === 'Both' && <hr className="environment-divider" />}
-        {connectionType !== 'Local' && (
-          <button
-            type="button"
-            className="environment-option"
-            popoverTarget={id}
-            popoverTargetAction="hide"
-            disabled={environment === 'cloud'}
-            aria-current={environment === 'cloud' ? 'true' : undefined}
-            onClick={() => onSelect('cloud')}
-          >
-            <EnvironmentIcon environment="cloud" />
-            <span className="environment-option-copy">
-              <strong>{environments.cloud.name}</strong>
-              <small>{environments.cloud.description}</small>
-            </span>
-          </button>
-        )}
+        {connectionType !== 'Local' &&
+          cloudOptions.map(({ name, workspaceId }) => {
+            const current =
+              environment === 'cloud' && (!workspaceId || workspaceId === cloudWorkspaceId);
+            return (
+              <button
+                key={workspaceId ?? 'cloud'}
+                type="button"
+                className="environment-option"
+                popoverTarget={id}
+                popoverTargetAction="hide"
+                disabled={current}
+                aria-current={current ? 'true' : undefined}
+                onClick={() => onSelect('cloud', workspaceId)}
+              >
+                <EnvironmentIcon environment="cloud" />
+                <span className="environment-option-copy">
+                  <strong>{name}</strong>
+                  <small>{environments.cloud.description}</small>
+                </span>
+              </button>
+            );
+          })}
         <hr className="environment-divider" />
         <button
           type="button"

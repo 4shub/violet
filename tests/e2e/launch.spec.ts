@@ -201,6 +201,114 @@ test('validates a key before completing Cloud onboarding', async ({ profile }) =
   }
 });
 
+test('manages named Cloud keys and switches the active credential from the toolbar', async ({
+  profile,
+}) => {
+  const settingsFile = join(profile, 'cloud-account.json');
+  await writeFile(
+    settingsFile,
+    JSON.stringify({
+      connectionType: 'Both',
+      encryptedApiKey: Buffer.from('work-ciphertext').toString('base64'),
+    }),
+  );
+
+  const desktop = await launch(profile);
+  try {
+    await desktop.evaluate(({ safeStorage }) => {
+      safeStorage.isAsyncEncryptionAvailable = () => Promise.resolve(true);
+      safeStorage.encryptStringAsync = () => Promise.resolve(Buffer.from('personal-ciphertext'));
+      safeStorage.decryptStringAsync = (encrypted) =>
+        Promise.resolve({
+          result: encrypted.toString() === 'work-ciphertext' ? 'work-fixture' : 'personal-fixture',
+          shouldReEncrypt: false,
+        });
+      const fetchOther = globalThis.fetch;
+      globalThis.fetch = async (input, init) => {
+        const request = new Request(input, init);
+        const url = new URL(request.url);
+        if (url.origin !== 'https://api.letta.com') return fetchOther(input, init);
+        const token = request.headers.get('authorization');
+        if (token !== 'Bearer work-fixture' && token !== 'Bearer personal-fixture') {
+          return Response.json({ detail: 'Invalid API key' }, { status: 401 });
+        }
+        if (url.pathname.replace(/\/$/, '') === '/v1/agents') {
+          const name = token === 'Bearer work-fixture' ? 'Work Agent' : 'Personal Agent';
+          return Response.json([{ id: 'agent-shared-fixture', name }]);
+        }
+        return Response.json([]);
+      };
+    });
+    const window = await desktop.firstWindow();
+    const toolbar = window.getByRole('banner', { name: 'Window toolbar' });
+    const picker = window.getByRole('group', { name: 'Agent environment' });
+    const pill = (name: string) => toolbar.getByRole('button', { name, exact: true });
+    const openSettings = async (name: string) => {
+      await pill(name).click();
+      await picker.getByRole('button', { name: 'Configure Letta Settings' }).click();
+    };
+    const keyDialog = window.getByRole('dialog', { name: /Update API Keys?/ });
+    const options = keyDialog.getByRole('button', { name: 'API key options' });
+    const save = keyDialog.getByRole('button', { name: 'Save', exact: true });
+
+    await openSettings('Local');
+    await window.getByRole('button', { name: 'Update API Key', exact: true }).click();
+    await options.click();
+    await keyDialog.getByRole('button', { name: 'Enable multiple API key mode' }).click();
+    const firstName = keyDialog.getByLabel('API key 1 name');
+    await expect(firstName).toHaveValue('Cloud');
+    await expect(keyDialog.getByLabel('API key 1 value')).toHaveValue('');
+    await firstName.fill('Work');
+    await keyDialog.getByRole('button', { name: 'Add API key' }).click();
+    const secondName = keyDialog.getByLabel('API key 2 name');
+    await expect(secondName).toBeFocused();
+    await secondName.fill('Personal');
+    const secondKey = keyDialog.getByLabel('API key 2 value');
+    await secondKey.fill('invalid-fixture');
+    await save.click();
+    await expect(keyDialog.getByRole('alert')).toContainText('rejected this API key');
+    expect(await readFile(settingsFile, 'utf8')).not.toContain('Personal');
+    await secondKey.fill('personal-fixture');
+    await save.click();
+    await expect(keyDialog).toBeHidden();
+    const stored = await readFile(settingsFile, 'utf8');
+    expect(stored).not.toContain('personal-fixture');
+    expect(JSON.parse(stored)).toMatchObject({ multipleApiKeys: true });
+
+    await pill('Local').click();
+    await picker.getByRole('button', { name: /^Work Agents hosted/ }).click();
+    await expect(pill('Work')).toBeVisible();
+    await expect(window.getByRole('button', { name: 'Work Agent', exact: true })).toBeVisible();
+    await pill('Work').click();
+    await expect(picker.getByRole('button', { name: /^Work Agents hosted/ })).toBeDisabled();
+    await picker.getByRole('button', { name: /^Personal Agents hosted/ }).click();
+    await expect(window.getByRole('button', { name: 'Personal Agent', exact: true })).toBeVisible();
+    await window.reload();
+    await expect(pill('Personal')).toBeVisible();
+    await expect(window.getByRole('button', { name: 'Personal Agent', exact: true })).toBeVisible();
+
+    await openSettings('Personal');
+    await window.getByRole('button', { name: 'Update API Keys', exact: true }).click();
+    await options.click();
+    await keyDialog.getByRole('button', { name: 'Disable multiple API key mode' }).click();
+    await save.click();
+    await expect(keyDialog).toBeHidden();
+    await expect(pill('Cloud')).toBeVisible();
+    await pill('Cloud').click();
+    await expect(picker.getByRole('button', { name: /^Work Agents hosted/ })).toHaveCount(0);
+    await picker.getByRole('button', { name: 'Configure Letta Settings' }).click();
+    await window.getByRole('button', { name: 'Update API Key', exact: true }).click();
+    await options.click();
+    await keyDialog.getByRole('button', { name: 'Enable multiple API key mode' }).click();
+    await expect(firstName).toHaveValue('Work');
+    await expect(secondName).toHaveValue('Personal');
+    await save.click();
+    await expect(pill('Personal')).toBeVisible();
+  } finally {
+    await desktop.close();
+  }
+});
+
 test('starts bundled Letta with an isolated renderer and a fresh profile', async ({ profile }) => {
   const desktop = await launch(profile);
   let selectedDirectory: string;

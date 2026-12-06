@@ -295,7 +295,17 @@ export interface CloudAccountStatus {
   hasApiKey: boolean;
   needsOnboarding?: boolean;
   workspaceId?: string;
+  multipleApiKeys?: boolean;
+  apiKeys?: CloudApiKeyProfile[];
 }
+
+export interface CloudApiKeyProfile {
+  workspaceId: string;
+  name: string;
+}
+
+export const cloudApiKeyNameLimit = 64;
+export const cloudApiKeyProfileLimit = 25;
 
 export type Environment = 'local' | 'cloud';
 
@@ -310,7 +320,14 @@ export function cloudTurnChannel(workspaceId: string) {
 export type CloudAccountChange =
   | { connectionType: ConnectionType; apiKey?: string }
   | { preferredEnvironment: Environment }
-  | { apiKey: string | null; selectCloud?: true };
+  | { apiKey: string | null; selectCloud?: true }
+  | { selectWorkspaceId: string }
+  | { multipleApiKeys: false; apiKey?: string }
+  | {
+      multipleApiKeys: true;
+      apiKeys: Array<{ workspaceId?: string; name: string; apiKey?: string }>;
+      selectCloud?: true;
+    };
 
 export interface ChatApi {
   deviceDirectories?: DeviceDirectories;

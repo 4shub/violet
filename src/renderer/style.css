@@ -245,6 +245,12 @@ ul {
 .environment-pill:hover {
   background: var(--color-border);
 }
+.environment-pill span {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .environment-icon {
   flex: none;
   width: 16px;
@@ -254,6 +260,8 @@ ul {
   inset: auto;
   position-area: bottom span-left;
   width: min(285px, calc(100vw - 24px));
+  max-height: min(480px, calc(100dvh - 60px));
+  overflow-y: auto;
   margin: 6px 0;
   padding: 4px;
   color: var(--color-text);
@@ -280,7 +288,9 @@ ul {
 .environment-option-copy {
   display: grid;
   flex: 1;
+  min-width: 0;
   gap: 2px;
+  overflow-wrap: anywhere;
 }
 .environment-option-copy small,
 .environment-option:disabled {
@@ -1394,6 +1404,53 @@ ul {
 .cloud-key-help {
   margin-bottom: 12px;
   color: var(--color-muted);
+}
+.cloud-key-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.app-dialog .cloud-key-header h2 {
+  margin: 0;
+}
+.cloud-key-icon-action {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: var(--color-muted);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-small);
+  font-size: var(--font-size-heading);
+}
+.cloud-key-icon-action:hover:not(:disabled) {
+  color: var(--color-text);
+  background: var(--color-hover);
+}
+.cloud-key-icon-action:disabled {
+  opacity: 0.55;
+}
+.cloud-key-options {
+  width: max-content;
+  max-width: calc(100vw - 24px);
+}
+.cloud-key-profiles {
+  display: grid;
+  gap: 8px;
+}
+.cloud-key-profile {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+.cloud-key-add {
+  justify-self: end;
 }
 :is(.cloud-api-key-field, .conversation-title-field) {
   display: grid;
